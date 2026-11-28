@@ -9,11 +9,12 @@ export const MAP_MAX_INNER = 740;
 export function getRoomCanvasSize(roomDimensions?: RoomDimensions): {
   canvasW: number;
   canvasH: number;
+  pxPerCm: number;
 } {
   const rawLen = Number(roomDimensions?.length_m);
   const rawWid = Number(roomDimensions?.width_m);
   if (!(rawLen > 0 && rawWid > 0)) {
-    return { canvasW: MAP_WIDTH, canvasH: MAP_HEIGHT };
+    return { canvasW: MAP_WIDTH, canvasH: MAP_HEIGHT, pxPerCm: 0 };
   }
   const lengthM = Math.max(1, Math.min(60, rawLen));
   const widthM = Math.max(1, Math.min(60, rawWid));
@@ -24,6 +25,7 @@ export function getRoomCanvasSize(roomDimensions?: RoomDimensions): {
   return {
     canvasW: innerW + MAP_PADDING * 2,
     canvasH: innerH + MAP_PADDING * 2,
+    pxPerCm: pxPerM / 100,
   };
 }
 
@@ -32,7 +34,7 @@ function adaptCabinetsToRoom(cabinets: CabinetDoc[], roomDimensions?: RoomDimens
   canvasH: number;
   displayCabinets: CabinetDoc[];
 } {
-  const { canvasW, canvasH } = getRoomCanvasSize(roomDimensions);
+  const { canvasW, canvasH, pxPerCm } = getRoomCanvasSize(roomDimensions);
   let fromW = Number(roomDimensions?.canvas_w) > 0 ? Number(roomDimensions!.canvas_w) : 0;
   let fromH = Number(roomDimensions?.canvas_h) > 0 ? Number(roomDimensions!.canvas_h) : 0;
   if (!(fromW > 0 && fromH > 0)) {
@@ -40,7 +42,9 @@ function adaptCabinetsToRoom(cabinets: CabinetDoc[], roomDimensions?: RoomDimens
     fromW = hasTallCoords ? canvasW : MAP_WIDTH;
     fromH = hasTallCoords ? canvasH : MAP_HEIGHT;
   }
-  if (Math.abs(fromW - canvasW) < 1 && Math.abs(fromH - canvasH) < 1) {
+  const frameChanged = Math.abs(fromW - canvasW) >= 1 || Math.abs(fromH - canvasH) >= 1;
+  const hasPxScale = pxPerCm > 0;
+  if (!frameChanged && !hasPxScale) {
     return { canvasW, canvasH, displayCabinets: cabinets };
   }
   const fromInnerW = Math.max(100, fromW - MAP_PADDING * 2);
@@ -48,14 +52,21 @@ function adaptCabinetsToRoom(cabinets: CabinetDoc[], roomDimensions?: RoomDimens
   const toInnerW = Math.max(100, canvasW - MAP_PADDING * 2);
   const toInnerH = Math.max(100, canvasH - MAP_PADDING * 2);
   const sizeScale = Math.min(toInnerW / fromInnerW, toInnerH / fromInnerH);
+  const r1 = (n: number) => Math.round(n * 10) / 10;
 
   const displayCabinets = cabinets.map((c) => {
     const oldCx = c.x + c.width / 2;
     const oldCy = c.y + c.height / 2;
-    let newCx = MAP_PADDING + ((oldCx - MAP_PADDING) / fromInnerW) * toInnerW;
-    let newCy = MAP_PADDING + ((oldCy - MAP_PADDING) / fromInnerH) * toInnerH;
-    const newW = Math.max(20, c.width * sizeScale);
-    const newH = Math.max(20, c.height * sizeScale);
+    let newCx = frameChanged ? MAP_PADDING + ((oldCx - MAP_PADDING) / fromInnerW) * toInnerW : oldCx;
+    let newCy = frameChanged ? MAP_PADDING + ((oldCy - MAP_PADDING) / fromInnerH) * toInnerH : oldCy;
+    const wCm = Number(c.width_cm);
+    const dCm = Number(c.depth_cm);
+    const useCm = hasPxScale && wCm > 0 && dCm > 0;
+    const newW = useCm ? Math.max(8, Math.min(toInnerW, wCm * pxPerCm)) : Math.max(8, c.width * sizeScale);
+    const newH = useCm ? Math.max(8, Math.min(toInnerH, dCm * pxPerCm)) : Math.max(8, c.height * sizeScale);
+    if (!frameChanged && Math.abs(newW - c.width) < 0.25 && Math.abs(newH - c.height) < 0.25) {
+      return c;
+    }
     const rad = ((c.rotation || 0) * Math.PI) / 180;
     const halfW = (Math.abs(newW * Math.cos(rad)) + Math.abs(newH * Math.sin(rad))) / 2;
     const halfH = (Math.abs(newW * Math.sin(rad)) + Math.abs(newH * Math.cos(rad))) / 2;
@@ -63,10 +74,10 @@ function adaptCabinetsToRoom(cabinets: CabinetDoc[], roomDimensions?: RoomDimens
     newCy = Math.max(15 + halfH, Math.min(Math.max(15 + halfH, canvasH - 20 - halfH), newCy));
     return {
       ...c,
-      x: Math.round(newCx - newW / 2),
-      y: Math.round(newCy - newH / 2),
-      width: Math.round(newW),
-      height: Math.round(newH),
+      x: r1(newCx - newW / 2),
+      y: r1(newCy - newH / 2),
+      width: r1(newW),
+      height: r1(newH),
     };
   });
   return { canvasW, canvasH, displayCabinets };

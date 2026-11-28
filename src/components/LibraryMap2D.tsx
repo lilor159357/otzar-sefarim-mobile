@@ -3,6 +3,74 @@ import type { CabinetDoc, MapEntrance, RoomDimensions } from "../types.ts";
 
 export const MAP_WIDTH = 760;
 export const MAP_HEIGHT = 440;
+export const MAP_PADDING = 10;
+export const MAP_MAX_INNER = 740;
+
+export function getRoomCanvasSize(roomDimensions?: RoomDimensions): {
+  canvasW: number;
+  canvasH: number;
+} {
+  const rawLen = Number(roomDimensions?.length_m);
+  const rawWid = Number(roomDimensions?.width_m);
+  if (!(rawLen > 0 && rawWid > 0)) {
+    return { canvasW: MAP_WIDTH, canvasH: MAP_HEIGHT };
+  }
+  const lengthM = Math.max(1, Math.min(60, rawLen));
+  const widthM = Math.max(1, Math.min(60, rawWid));
+  const maxM = Math.max(lengthM, widthM);
+  const pxPerM = MAP_MAX_INNER / maxM;
+  const innerW = Math.max(120, Math.round(lengthM * pxPerM));
+  const innerH = Math.max(120, Math.round(widthM * pxPerM));
+  return {
+    canvasW: innerW + MAP_PADDING * 2,
+    canvasH: innerH + MAP_PADDING * 2,
+  };
+}
+
+function adaptCabinetsToRoom(cabinets: CabinetDoc[], roomDimensions?: RoomDimensions): {
+  canvasW: number;
+  canvasH: number;
+  displayCabinets: CabinetDoc[];
+} {
+  const { canvasW, canvasH } = getRoomCanvasSize(roomDimensions);
+  let fromW = Number(roomDimensions?.canvas_w) > 0 ? Number(roomDimensions!.canvas_w) : 0;
+  let fromH = Number(roomDimensions?.canvas_h) > 0 ? Number(roomDimensions!.canvas_h) : 0;
+  if (!(fromW > 0 && fromH > 0)) {
+    const hasTallCoords = cabinets.some((c) => c.y + c.height > MAP_HEIGHT + 8);
+    fromW = hasTallCoords ? canvasW : MAP_WIDTH;
+    fromH = hasTallCoords ? canvasH : MAP_HEIGHT;
+  }
+  if (Math.abs(fromW - canvasW) < 1 && Math.abs(fromH - canvasH) < 1) {
+    return { canvasW, canvasH, displayCabinets: cabinets };
+  }
+  const fromInnerW = Math.max(100, fromW - MAP_PADDING * 2);
+  const fromInnerH = Math.max(100, fromH - MAP_PADDING * 2);
+  const toInnerW = Math.max(100, canvasW - MAP_PADDING * 2);
+  const toInnerH = Math.max(100, canvasH - MAP_PADDING * 2);
+  const sizeScale = Math.min(toInnerW / fromInnerW, toInnerH / fromInnerH);
+
+  const displayCabinets = cabinets.map((c) => {
+    const oldCx = c.x + c.width / 2;
+    const oldCy = c.y + c.height / 2;
+    let newCx = MAP_PADDING + ((oldCx - MAP_PADDING) / fromInnerW) * toInnerW;
+    let newCy = MAP_PADDING + ((oldCy - MAP_PADDING) / fromInnerH) * toInnerH;
+    const newW = Math.max(20, c.width * sizeScale);
+    const newH = Math.max(20, c.height * sizeScale);
+    const rad = ((c.rotation || 0) * Math.PI) / 180;
+    const halfW = (Math.abs(newW * Math.cos(rad)) + Math.abs(newH * Math.sin(rad))) / 2;
+    const halfH = (Math.abs(newW * Math.sin(rad)) + Math.abs(newH * Math.cos(rad))) / 2;
+    newCx = Math.max(15 + halfW, Math.min(Math.max(15 + halfW, canvasW - 15 - halfW), newCx));
+    newCy = Math.max(15 + halfH, Math.min(Math.max(15 + halfH, canvasH - 20 - halfH), newCy));
+    return {
+      ...c,
+      x: Math.round(newCx - newW / 2),
+      y: Math.round(newCy - newH / 2),
+      width: Math.round(newW),
+      height: Math.round(newH),
+    };
+  });
+  return { canvasW, canvasH, displayCabinets };
+}
 
 interface LibraryMap2DProps {
   cabinets: CabinetDoc[];
@@ -25,20 +93,27 @@ export const LibraryMap2D: React.FC<LibraryMap2DProps> = ({
   roomDimensions,
   compact = false,
 }) => {
+  const { canvasW, canvasH, displayCabinets } = useMemo(
+    () => adaptCabinetsToRoom(cabinets, roomDimensions),
+    [cabinets, roomDimensions?.width_m, roomDimensions?.length_m, roomDimensions?.canvas_w, roomDimensions?.canvas_h]
+  );
+
   const entranceCoords = useMemo(() => {
-    const off = Math.min(0.92, Math.max(0.08, Number(entrance?.offset ?? 0.5)));
+    const rawOff = Number(entrance?.offset ?? 0.5);
+    const normalizedOff = rawOff > 1 ? rawOff / 100 : rawOff;
+    const off = Math.min(0.92, Math.max(0.08, Number.isFinite(normalizedOff) ? normalizedOff : 0.5));
     switch (entrance?.wall) {
       case "top":
-        return { x: off * MAP_WIDTH - 48, y: 0, w: 96, h: 20, tx: off * MAP_WIDTH, ty: 14 };
+        return { x: off * canvasW - 48, y: 0, w: 96, h: 20, tx: off * canvasW, ty: 14 };
       case "left":
-        return { x: 0, y: off * MAP_HEIGHT - 36, w: 22, h: 72, tx: 11, ty: off * MAP_HEIGHT + 4 };
+        return { x: 0, y: off * canvasH - 36, w: 22, h: 72, tx: 11, ty: off * canvasH + 4 };
       case "right":
-        return { x: MAP_WIDTH - 22, y: off * MAP_HEIGHT - 36, w: 22, h: 72, tx: MAP_WIDTH - 11, ty: off * MAP_HEIGHT + 4 };
+        return { x: canvasW - 22, y: off * canvasH - 36, w: 22, h: 72, tx: canvasW - 11, ty: off * canvasH + 4 };
       case "bottom":
       default:
-        return { x: off * MAP_WIDTH - 48, y: MAP_HEIGHT - 20, w: 96, h: 20, tx: off * MAP_WIDTH, ty: MAP_HEIGHT - 6 };
+        return { x: off * canvasW - 48, y: canvasH - 20, w: 96, h: 20, tx: off * canvasW, ty: canvasH - 6 };
     }
-  }, [entrance]);
+  }, [entrance, canvasW, canvasH]);
 
   if (cabinets.length === 0) {
     return (
@@ -54,7 +129,7 @@ export const LibraryMap2D: React.FC<LibraryMap2DProps> = ({
       {roomDimensions && !compact && (
         <div className="flex items-center justify-between border-b border-[var(--otzar-border-muted)] bg-[var(--otzar-surface)] px-3 py-1.5 text-xs text-[var(--otzar-text-muted)]">
           <span className="font-semibold text-[var(--otzar-text)]">
-            מידות חדר: {roomDimensions.width_m}×{roomDimensions.length_m} מ׳
+            מידות חדר: {roomDimensions.length_m}×{roomDimensions.width_m} מ׳
           </span>
           <span className="tabular-nums">
             {(roomDimensions.width_m * roomDimensions.length_m).toFixed(1)} מ״ר
@@ -62,8 +137,10 @@ export const LibraryMap2D: React.FC<LibraryMap2DProps> = ({
         </div>
       )}
       <svg
-        viewBox={`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`}
-        className={`block w-full select-none ${compact ? "max-h-[240px]" : "max-h-[340px]"}`}
+        viewBox={`0 0 ${canvasW} ${canvasH}`}
+        width={canvasW * 2}
+        height={canvasH * 2}
+        className={`mx-auto block h-auto w-auto max-w-full select-none ${compact ? "max-h-[240px]" : "max-h-[380px]"}`}
         role="img"
         aria-label="מפת ארונות הספרייה"
       >
@@ -72,12 +149,12 @@ export const LibraryMap2D: React.FC<LibraryMap2DProps> = ({
             <path d="M 24 0 L 0 0 0 24" fill="none" stroke="currentColor" strokeOpacity="0.06" strokeWidth="1" />
           </pattern>
         </defs>
-        <rect x="0" y="0" width={MAP_WIDTH} height={MAP_HEIGHT} fill="url(#mob-map-grid)" />
+        <rect x="0" y="0" width={canvasW} height={canvasH} fill="url(#mob-map-grid)" />
         <rect
           x="4"
           y="4"
-          width={MAP_WIDTH - 8}
-          height={MAP_HEIGHT - 8}
+          width={canvasW - 8}
+          height={canvasH - 8}
           rx="14"
           fill="none"
           stroke="currentColor"
@@ -107,7 +184,7 @@ export const LibraryMap2D: React.FC<LibraryMap2DProps> = ({
           </text>
         </g>
 
-        {cabinets.map((cab) => {
+        {displayCabinets.map((cab) => {
           const isHighlighted =
             (highlightedCabinetId && cab.sync_id === highlightedCabinetId) ||
             (highlightedCabinetCode && cab.code === highlightedCabinetCode);

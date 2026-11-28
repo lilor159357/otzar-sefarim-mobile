@@ -5,6 +5,9 @@ import {
   torahNaturalVolumeSort,
   torahSubSeriesRank,
   compareSetBooks,
+  compareSetBooksByVolume,
+  compareCatalogBooksByVolume,
+  compareCatalogBooksByVolumeDesc,
   extractQueryCoverageTargets,
   matchCoverageRange,
   parseHebrewOrArabicNumber,
@@ -297,7 +300,29 @@ export function searchMobileBooks(books: BookDoc[], rawQuery: string): ScoredMob
   return results;
 }
 
-export { hebrewGematriya, torahNaturalVolumeRank, torahNaturalVolumeSort, compareSetBooks };
+export function compareCatalogBooks(
+  a: BookDoc,
+  b: BookDoc,
+  customRules?: VolumeNotationRule[]
+): number {
+  const sa = String(a.set_name || "").trim();
+  const sb = String(b.set_name || "").trim();
+  const groupA = sa || String(a.title || "").trim();
+  const groupB = sb || String(b.title || "").trim();
+  const grpCmp = groupA.localeCompare(groupB, "he");
+  if (grpCmp !== 0) return grpCmp;
+  return compareSetBooks(a, b, customRules);
+}
+
+export {
+  hebrewGematriya,
+  torahNaturalVolumeRank,
+  torahNaturalVolumeSort,
+  compareSetBooks,
+  compareSetBooksByVolume,
+  compareCatalogBooksByVolume,
+  compareCatalogBooksByVolumeDesc,
+};
 
 export interface MobileSetVolumeGroup {
   volumeLabel: string;

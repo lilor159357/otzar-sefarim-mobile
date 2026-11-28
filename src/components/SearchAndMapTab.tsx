@@ -1,7 +1,16 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Search, ScanLine, Map as MapIcon, X, BookOpen, ArrowLeftRight, MapPin, Layers, ChevronDown, ChevronUp, ArrowUpDown } from "lucide-react";
 import type { BookDoc, BorrowerDoc, CabinetDoc, LibraryMetaDoc, LoanDoc } from "../types.ts";
-import { searchMobileBooks, groupMobileSetBySubSeries, formatBookDisplayParts, type MobileSetSubSeriesSection, type MobileSetVolumeGroup } from "../lib/torahSearch.ts";
+import {
+  searchMobileBooks,
+  groupMobileSetBySubSeries,
+  formatBookDisplayParts,
+  compareCatalogBooks,
+  compareCatalogBooksByVolume,
+  compareCatalogBooksByVolumeDesc,
+  type MobileSetSubSeriesSection,
+  type MobileSetVolumeGroup,
+} from "../lib/torahSearch.ts";
 import { useStrings } from "../lib/stringsContext.tsx";
 import { LibraryMap2D } from "./LibraryMap2D.tsx";
 import { BarcodeScannerModal } from "./BarcodeScannerModal.tsx";
@@ -56,7 +65,18 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
   const [selectedBook, setSelectedBook] = useState<BookDoc | null>(null);
   const [sheetShowMap, setSheetShowMap] = useState(true);
   const [expandedVolGroup, setExpandedVolGroup] = useState<string | null>(null);
-  const [sortBy, setSortBy] = useState<string>("default");
+  const [sortBy, setSortBy] = useState<string>(() => {
+    try {
+      return localStorage.getItem("otzar_mobile_search_sort") || "default";
+    } catch {
+      return "default";
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("otzar_mobile_search_sort", sortBy);
+    } catch {}
+  }, [sortBy]);
   const [setTypeFilter, setSetTypeFilter] = useState<"all" | "set_only" | "single_only">("all");
 
   const booksBySetMap = useMemo(() => {
@@ -117,6 +137,12 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
       const ba = a.book;
       const bb = b.book;
       switch (sortBy) {
+        case "volumes_asc":
+          return compareCatalogBooksByVolume(ba, bb);
+        case "volumes_desc":
+          return compareCatalogBooksByVolumeDesc(ba, bb);
+        case "torah_order":
+          return compareCatalogBooks(ba, bb);
         case "title_asc":
           return (ba.title || "").localeCompare(bb.title || "", "he");
         case "title_desc":
@@ -250,6 +276,9 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
             className="min-h-[38px] w-full rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] px-2.5 text-xs font-semibold text-[var(--otzar-text)] outline-none"
           >
             <option value="default">מיון: התאמה לחיפוש</option>
+            <option value="volumes_asc">סדר חלקים וכרכים (א׳ ← ת׳)</option>
+            <option value="volumes_desc">סדר חלקים וכרכים (ת׳ ← א׳)</option>
+            <option value="torah_order">סדר תורני וסטים (קנוני)</option>
             <option value="title_asc">שם הספר (א-ת)</option>
             <option value="title_desc">שם הספר (ת-א)</option>
             <option value="author_asc">מחבר (א-ת)</option>

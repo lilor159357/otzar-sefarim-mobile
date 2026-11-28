@@ -8,7 +8,16 @@ import {
   extractQueryCoverageTargets,
   matchCoverageRange,
   parseHebrewOrArabicNumber,
+  formatBookDisplayParts,
+  sanitizeBookDisplayLayoutConfig,
+  type BookDisplayLayoutConfig,
 } from "../../shared/torah/volumeAndCoverage.ts";
+
+export {
+  formatBookDisplayParts,
+  sanitizeBookDisplayLayoutConfig,
+  type BookDisplayLayoutConfig,
+};
 
 const HEBREW_FINAL_MAP: Record<string, string> = {
   ך: "כ",

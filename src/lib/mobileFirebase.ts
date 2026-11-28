@@ -18,6 +18,7 @@ import {
   type Unsubscribe,
 } from "firebase/firestore";
 import type { StringOverrideRecord } from "../../shared/strings/engine.ts";
+import { sanitizeBookDisplayLayoutConfig } from "../../shared/torah/volumeAndCoverage.ts";
 import type {
   BookDoc,
   BorrowerDoc,
@@ -360,6 +361,8 @@ export class MobileOtzarClient {
         pub_year: String(raw.pub_year || ""),
         edition: String(raw.edition || ""),
         category: String(raw.category || ""),
+        format_size: raw.format_size ? String(raw.format_size) : undefined,
+        thickness_mm: raw.thickness_mm != null ? Number(raw.thickness_mm) : null,
         tags,
         cabinet_sync_id: raw.cabinet_sync_id ? String(raw.cabinet_sync_id) : null,
         cabinet_code: raw.cabinet_code ? String(raw.cabinet_code) : null,
@@ -401,6 +404,9 @@ export class MobileOtzarClient {
           volume_notation_rules: Array.isArray(m.volume_notation_rules)
             ? m.volume_notation_rules
             : this.cache.meta.volume_notation_rules,
+          book_display_layout: m.book_display_layout
+            ? sanitizeBookDisplayLayoutConfig(m.book_display_layout)
+            : this.cache.meta.book_display_layout,
           updated_at: String(m.updated_at || ""),
         };
       }
@@ -480,6 +486,39 @@ export class MobileOtzarClient {
       });
       this.unsubscribers.push(unsub);
     }
+
+    // Non-blocking listener for live library_meta/settings updates (including book_display_layout)
+    let firstMeta = true;
+    const unsubMeta = onSnapshot(
+      doc(fsClient, "library_meta", "settings"),
+      (snap) => {
+        if (firstMeta) {
+          firstMeta = false;
+          return;
+        }
+        if (!snap.exists()) return;
+        const m = snap.data();
+        this.cache.meta = {
+          library_name: String(m.library_name || this.cache.meta.library_name || "אוצר ספרים"),
+          default_loan_days: Number(m.default_loan_days) || 14,
+          map_entrance: m.map_entrance || this.cache.meta.map_entrance,
+          room_dimensions: m.room_dimensions || this.cache.meta.room_dimensions,
+          volume_notation_rules: Array.isArray(m.volume_notation_rules)
+            ? m.volume_notation_rules
+            : this.cache.meta.volume_notation_rules,
+          book_display_layout: m.book_display_layout
+            ? sanitizeBookDisplayLayoutConfig(m.book_display_layout)
+            : this.cache.meta.book_display_layout,
+          updated_at: String(m.updated_at || ""),
+        };
+        saveMobileCache(this.cache);
+        this.onChange();
+      },
+      () => {
+        // Non-fatal: cached meta remains active offline
+      }
+    );
+    this.unsubscribers.push(unsubMeta);
 
     // Non-blocking listener for live UI string overrides
     let firstStrings = true;

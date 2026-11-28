@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { Search, ScanLine, Map as MapIcon, X, BookOpen, ArrowLeftRight, MapPin, Layers, ChevronDown, ChevronUp, ArrowUpDown } from "lucide-react";
 import type { BookDoc, BorrowerDoc, CabinetDoc, LibraryMetaDoc, LoanDoc } from "../types.ts";
-import { searchMobileBooks, groupMobileSetBySubSeries, type MobileSetSubSeriesSection, type MobileSetVolumeGroup } from "../lib/torahSearch.ts";
+import { searchMobileBooks, groupMobileSetBySubSeries, formatBookDisplayParts, type MobileSetSubSeriesSection, type MobileSetVolumeGroup } from "../lib/torahSearch.ts";
 import { useStrings } from "../lib/stringsContext.tsx";
 import { LibraryMap2D } from "./LibraryMap2D.tsx";
 import { BarcodeScannerModal } from "./BarcodeScannerModal.tsx";
@@ -58,6 +58,18 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
   const [expandedVolGroup, setExpandedVolGroup] = useState<string | null>(null);
   const [sortBy, setSortBy] = useState<string>("default");
   const [setTypeFilter, setSetTypeFilter] = useState<"all" | "set_only" | "single_only">("all");
+
+  const booksBySetMap = useMemo(() => {
+    const map = new Map<string, BookDoc[]>();
+    for (const b of books) {
+      const sn = String(b.set_name || "").trim();
+      if (!sn) continue;
+      const arr = map.get(sn) || [];
+      arr.push(b);
+      map.set(sn, arr);
+    }
+    return map;
+  }, [books]);
 
   const bookCountsByCabinet = useMemo(() => {
     const map: Record<string, number> = {};
@@ -335,16 +347,27 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
                   book.cabinet_code ? `ארון ${book.cabinet_code}` : "ללא שיוך ארון",
                   book.shelf_number ? `מדף ${book.shelf_number}` : "",
                 ].filter(Boolean);
-                const metaParts = [
-                  book.set_name && book.set_name !== book.title ? `סט: ${book.set_name}` : "",
-                  book.sub_series ? `תת-סדרה: ${book.sub_series}` : "",
-                  book.volume ? `חלק ${book.volume}` : "",
-                  book.coverage_range ? `כיסוי: ${book.coverage_range}` : "",
-                  book.set_global_number != null ? `כרך #${book.set_global_number}` : "",
-                  book.author,
-                  locParts.join(" · "),
-                  book.barcode ? `#${book.barcode}` : "",
-                ].filter(Boolean);
+                const sameSet = book.set_name ? booksBySetMap.get(book.set_name.trim()) : undefined;
+                const displayParts = formatBookDisplayParts(book, sameSet, meta.book_display_layout, {
+                  mode: "mobile_list",
+                });
+                const metaParts = displayParts.isCustomRule
+                  ? [
+                      ...displayParts.subtitleParts,
+                      book.author,
+                      locParts.join(" · "),
+                      book.barcode ? `#${book.barcode}` : "",
+                    ].filter(Boolean)
+                  : [
+                      book.set_name && book.set_name !== book.title ? `סט: ${book.set_name}` : "",
+                      book.sub_series ? `תת-סדרה: ${book.sub_series}` : "",
+                      book.volume ? `חלק ${book.volume}` : "",
+                      book.coverage_range ? `כיסוי: ${book.coverage_range}` : "",
+                      book.set_global_number != null ? `כרך #${book.set_global_number}` : "",
+                      book.author,
+                      locParts.join(" · "),
+                      book.barcode ? `#${book.barcode}` : "",
+                    ].filter(Boolean);
 
                 return (
                   <li key={book.sync_id}>
@@ -358,17 +381,26 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
                       className="flex min-h-[60px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-right transition-colors active:bg-[var(--otzar-surface-alt)]"
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-baseline gap-2">
-                          <span className="truncate text-[15px] font-semibold text-[var(--otzar-text)]">
+                        <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                          <span className="text-[15px] font-semibold text-[var(--otzar-text)] whitespace-normal break-words">
                             {book.title}
                           </span>
+                          {displayParts.headerParts.length > 0 && (
+                            <span className="text-[14px] font-normal text-[var(--otzar-text-muted)] whitespace-normal break-words">
+                              · {displayParts.headerParts.join(" · ")}
+                            </span>
+                          )}
                           {matchHint && (
                             <span className="shrink-0 text-[11px] font-medium text-[var(--otzar-accent)]">
                               {matchHint}
                             </span>
                           )}
                         </div>
-                        <p className="mt-0.5 truncate text-xs text-[var(--otzar-text-muted)] tabular-nums">
+                        <p
+                          className={`mt-0.5 text-xs text-[var(--otzar-text-muted)] tabular-nums ${
+                            displayParts.isCustomRule ? "whitespace-normal break-words leading-relaxed" : "truncate"
+                          }`}
+                        >
                           {metaParts.join(" · ") || "ללא פרטים נוספים"}
                         </p>
                       </div>
@@ -405,37 +437,68 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
             <div className="mx-auto mb-3 h-1.5 w-12 rounded-full bg-[var(--otzar-border-muted)] sm:hidden" />
 
             <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <h2 className="text-lg font-bold leading-snug text-[var(--otzar-text)]">
-                  {selectedBook.title}
-                  {selectedBook.volume ? ` (${selectedBook.volume})` : ""}
-                </h2>
-                {selectedBook.set_name && (
-                  <p className="mt-0.5 text-xs font-semibold text-[var(--otzar-accent)]">
-                    סט / סדרה: {selectedBook.set_name}
-                  </p>
-                )}
-                {selectedBook.sub_series && (
-                  <p className="mt-0.5 text-xs font-semibold text-[var(--otzar-text)]">
-                    תת-סדרה / מסכת: {selectedBook.sub_series}
-                  </p>
-                )}
-                {selectedBook.coverage_range && (
-                  <p className="mt-0.5 text-xs font-semibold text-[var(--otzar-accent)]">
-                    כיסוי סימנים / דפים: {selectedBook.coverage_range}
-                  </p>
-                )}
-                {selectedBook.set_global_number != null && (
-                  <p className="mt-0.5 text-xs text-[var(--otzar-text-muted)]">
-                    מספר כרך כללי: #{selectedBook.set_global_number}
-                  </p>
-                )}
-                <p className="mt-0.5 text-sm text-[var(--otzar-text-muted)]">
-                  {[selectedBook.author, selectedBook.publisher, selectedBook.pub_year]
-                    .filter(Boolean)
-                    .join(" · ") || "פרטי מחבר/הוצאה לא צוינו"}
-                </p>
-              </div>
+              {(() => {
+                const sameSet = selectedBook.set_name ? booksBySetMap.get(selectedBook.set_name.trim()) : undefined;
+                const detailParts = formatBookDisplayParts(selectedBook, sameSet, meta.book_display_layout, {
+                  mode: "mobile_detail",
+                });
+                return (
+                  <div className="min-w-0">
+                    <h2 className="text-lg font-bold leading-snug text-[var(--otzar-text)] flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                      <span className="whitespace-normal break-words">{selectedBook.title}</span>
+                      {detailParts.headerParts.length > 0 && (
+                        <span className="text-base font-normal text-[var(--otzar-text-muted)] whitespace-normal break-words">
+                          {detailParts.isCustomRule
+                            ? `· ${detailParts.headerParts.join(" · ")}`
+                            : `(${detailParts.headerParts.join(" · ")})`}
+                        </span>
+                      )}
+                    </h2>
+                    {detailParts.isCustomRule ? (
+                      <>
+                        {detailParts.subtitleParts.length > 0 && (
+                          <p className="mt-1 text-xs text-[var(--otzar-text-muted)] whitespace-normal break-words leading-relaxed tabular-nums">
+                            {detailParts.subtitleParts.join(" · ")}
+                          </p>
+                        )}
+                        <p className="mt-0.5 text-sm text-[var(--otzar-text-muted)]">
+                          {[selectedBook.author, selectedBook.publisher, selectedBook.pub_year]
+                            .filter(Boolean)
+                            .join(" · ") || "פרטי מחבר/הוצאה לא צוינו"}
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        {selectedBook.set_name && (
+                          <p className="mt-0.5 text-xs font-semibold text-[var(--otzar-accent)]">
+                            סט / סדרה: {selectedBook.set_name}
+                          </p>
+                        )}
+                        {selectedBook.sub_series && (
+                          <p className="mt-0.5 text-xs font-semibold text-[var(--otzar-text)]">
+                            תת-סדרה / מסכת: {selectedBook.sub_series}
+                          </p>
+                        )}
+                        {selectedBook.coverage_range && (
+                          <p className="mt-0.5 text-xs font-semibold text-[var(--otzar-accent)]">
+                            כיסוי סימנים / דפים: {selectedBook.coverage_range}
+                          </p>
+                        )}
+                        {selectedBook.set_global_number != null && (
+                          <p className="mt-0.5 text-xs text-[var(--otzar-text-muted)]">
+                            מספר כרך כללי: #{selectedBook.set_global_number}
+                          </p>
+                        )}
+                        <p className="mt-0.5 text-sm text-[var(--otzar-text-muted)]">
+                          {[selectedBook.author, selectedBook.publisher, selectedBook.pub_year]
+                            .filter(Boolean)
+                            .join(" · ") || "פרטי מחבר/הוצאה לא צוינו"}
+                        </p>
+                      </>
+                    )}
+                  </div>
+                );
+              })()}
               <button
                 type="button"
                 onClick={() => setSelectedBook(null)}

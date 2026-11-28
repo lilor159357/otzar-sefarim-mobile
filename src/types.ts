@@ -13,6 +13,8 @@ export interface RoomDimensions {
   canvas_h?: number;
 }
 
+import type { BookDisplayLayoutConfig } from "../shared/torah/volumeAndCoverage.ts";
+
 export interface VolumeNotationRule {
   symbol: string;
   rank: number;
@@ -50,6 +52,8 @@ export interface BookDoc {
   pub_year: string;
   edition: string;
   category: string;
+  format_size?: string;
+  thickness_mm?: number | null;
   tags: string[];
   cabinet_sync_id: string | null;
   cabinet_code: string | null;
@@ -89,6 +93,7 @@ export interface LibraryMetaDoc {
   map_entrance?: MapEntrance;
   room_dimensions?: RoomDimensions;
   volume_notation_rules?: VolumeNotationRule[];
+  book_display_layout?: BookDisplayLayoutConfig;
   updated_at?: string;
 }
 

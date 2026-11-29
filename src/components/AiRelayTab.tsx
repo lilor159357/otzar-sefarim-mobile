@@ -60,6 +60,7 @@ interface PersistedStickyState {
   presetSetName?: string;
   presetSetNameCodes?: number[];
   cabinetSyncId?: string;
+  cabinetSyncIdCodes?: number[];
   shelfNumber?: number;
   useShelf?: boolean;
 }
@@ -95,13 +96,16 @@ function loadStickyState(): PersistedStickyState {
     const decodedName = Array.isArray(src.presetSetNameCodes)
       ? decodeTextCodes(src.presetSetNameCodes)
       : (typeof src.presetSetName === "string" ? src.presetSetName.slice(0, 200) : "");
+    const decodedCabinetId = Array.isArray(src.cabinetSyncIdCodes)
+      ? decodeTextCodes(src.cabinetSyncIdCodes).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64)
+      : (typeof src.cabinetSyncId === "string" ? src.cabinetSyncId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) : "");
     return {
       captureMode: src.captureMode === "shelf-set" ? "shelf-set" : "standard",
       stickySetEnabled: Boolean(src.stickySetEnabled),
       stickyBatchId: typeof src.stickyBatchId === "string" ? src.stickyBatchId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) : undefined,
       stickyBatchCount: Number.isFinite(batchNum) ? Math.max(0, Math.floor(batchNum)) : 0,
       presetSetName: decodedName,
-      cabinetSyncId: typeof src.cabinetSyncId === "string" ? src.cabinetSyncId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) : "",
+      cabinetSyncId: decodedCabinetId,
       shelfNumber: Number.isFinite(shelfNum) ? Math.max(1, Math.floor(shelfNum)) : 1,
       useShelf: src.useShelf !== false,
     };
@@ -165,7 +169,7 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
         stickyBatchId: String(stickyBatchId || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64),
         stickyBatchCount: Number.isFinite(batchNum) ? Math.max(0, Math.floor(batchNum)) : 0,
         presetSetNameCodes: encodeTextCodes(presetSetName),
-        cabinetSyncId: String(cabinetSyncId || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64),
+        cabinetSyncIdCodes: encodeTextCodes(cabinetSyncId),
         shelfNumber: Number.isFinite(shelfNum) ? Math.max(1, Math.floor(shelfNum)) : 1,
         useShelf: Boolean(useShelf),
       };
@@ -1055,7 +1059,8 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
             <select
               value={cabinetSyncId}
               onChange={(e) => {
-                setCabinetSyncId(e.target.value);
+                const matched = cabinets.find((c) => c.sync_id === e.target.value);
+                setCabinetSyncId(matched ? matched.sync_id : "");
                 setShelfNumber(1);
               }}
               className="min-h-[44px] w-full rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] px-3 text-sm text-[var(--otzar-text)] outline-none focus:border-[var(--otzar-accent)]"

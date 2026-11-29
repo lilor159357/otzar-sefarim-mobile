@@ -13,12 +13,26 @@ import {
   parseHebrewOrArabicNumber,
   formatBookDisplayParts,
   sanitizeBookDisplayLayoutConfig,
+  cleanRabbinicTitles,
+  normalizeAuthorFilterKey,
+  normalizeAuthorsList,
+  parseAuthorsJson,
+  joinAuthorsDisplay,
+  resolveBookAuthors,
+  isMultiAuthorBook,
   type BookDisplayLayoutConfig,
 } from "../../shared/torah/volumeAndCoverage.ts";
 
 export {
   formatBookDisplayParts,
   sanitizeBookDisplayLayoutConfig,
+  cleanRabbinicTitles,
+  normalizeAuthorFilterKey,
+  normalizeAuthorsList,
+  parseAuthorsJson,
+  joinAuthorsDisplay,
+  resolveBookAuthors,
+  isMultiAuthorBook,
   type BookDisplayLayoutConfig,
 };
 
@@ -153,7 +167,9 @@ export function searchMobileBooks(books: BookDoc[], rawQuery: string): ScoredMob
     const normSetName = normalizeHebrewText(book.set_name || "");
     const normSubSeries = normalizeHebrewText(book.sub_series || "");
     const normCoverage = normalizeHebrewText(book.coverage_range || "");
-    const normAuthor = normalizeHebrewText(book.author);
+    const resolvedAuthors = resolveBookAuthors(book);
+    const normAuthors = resolvedAuthors.map((a) => normalizeHebrewText(a)).filter(Boolean);
+    const normAuthor = normAuthors.join(" ") || normalizeHebrewText(book.author);
     const normCategory = normalizeHebrewText(book.category);
     const normVolume = normalizeHebrewText(book.volume);
     const normPublisher = normalizeHebrewText(book.publisher);
@@ -194,7 +210,7 @@ export function searchMobileBooks(books: BookDoc[], rawQuery: string): ScoredMob
     } else if (normSubSeries && normSubSeries.includes(normQuery)) {
       totalScore += 260;
       hint = "תת-סדרה";
-    } else if (normAuthor.includes(normQuery)) {
+    } else if (normAuthors.some((na) => na.includes(normQuery)) || normAuthor.includes(normQuery)) {
       totalScore += 240;
       hint = "מחבר";
     } else if (fullPhraseSynonyms.some((syn) => combinedText.includes(syn))) {
@@ -218,6 +234,7 @@ export function searchMobileBooks(books: BookDoc[], rawQuery: string): ScoredMob
         matchedTokens++;
         if (!hint) hint = "תת-סדרה";
       } else if (
+        normAuthors.some((na) => na.includes(token)) ||
         normAuthor.includes(token) ||
         normCategory.includes(token) ||
         normVolume.includes(token) ||

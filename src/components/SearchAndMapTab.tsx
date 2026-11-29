@@ -8,6 +8,10 @@ import {
   compareCatalogBooks,
   compareCatalogBooksByVolume,
   compareCatalogBooksByVolumeDesc,
+  resolveBookAuthors,
+  normalizeAuthorFilterKey,
+  joinAuthorsDisplay,
+  isMultiAuthorBook,
   type MobileSetSubSeriesSection,
   type MobileSetVolumeGroup,
 } from "../lib/torahSearch.ts";
@@ -78,6 +82,44 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
     } catch {}
   }, [sortBy]);
   const [setTypeFilter, setSetTypeFilter] = useState<"all" | "set_only" | "single_only">("all");
+  const [authorFilter, setAuthorFilter] = useState<string>("all");
+
+  const authorsFilterOptions = useMemo(() => {
+    const groups = new Map<string, { variants: Map<string, number>; bookCount: number }>();
+    let multiCount = 0;
+    for (const b of books) {
+      const list = resolveBookAuthors(b);
+      if (list.length >= 2) multiCount++;
+      const seenKeys = new Set<string>();
+      for (const rawName of list) {
+        const key = normalizeAuthorFilterKey(rawName) || rawName.toLowerCase();
+        if (!key) continue;
+        let entry = groups.get(key);
+        if (!entry) {
+          entry = { variants: new Map(), bookCount: 0 };
+          groups.set(key, entry);
+        }
+        entry.variants.set(rawName, (entry.variants.get(rawName) || 0) + 1);
+        if (!seenKeys.has(key)) {
+          seenKeys.add(key);
+          entry.bookCount++;
+        }
+      }
+    }
+    const opts = Array.from(groups.entries()).map(([key, g]) => {
+      let bestLabel = "";
+      let bestCount = -1;
+      for (const [label, cnt] of g.variants.entries()) {
+        if (cnt > bestCount || (cnt === bestCount && label.length < bestLabel.length)) {
+          bestLabel = label;
+          bestCount = cnt;
+        }
+      }
+      return { key, label: bestLabel, count: g.bookCount };
+    });
+    opts.sort((a, b) => a.label.localeCompare(b.label, "he"));
+    return { opts, multiCount };
+  }, [books]);
 
   const booksBySetMap = useMemo(() => {
     const map = new Map<string, BookDoc[]>();
@@ -129,6 +171,10 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
       if (selectedCabinetId && book.cabinet_sync_id !== selectedCabinetId) return false;
       if (setTypeFilter === "set_only" && !book.set_name?.trim()) return false;
       if (setTypeFilter === "single_only" && book.set_name?.trim()) return false;
+      if (authorFilter === "__multi__" && !isMultiAuthorBook(book)) return false;
+      if (authorFilter !== "all" && authorFilter !== "__multi__") {
+        if (!resolveBookAuthors(book).some((a) => (normalizeAuthorFilterKey(a) || a.toLowerCase()) === authorFilter)) return false;
+      }
       return true;
     });
     if (sortBy === "default") return filtered;
@@ -148,7 +194,7 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
         case "title_desc":
           return (bb.title || "").localeCompare(ba.title || "", "he");
         case "author_asc":
-          return (ba.author || "").localeCompare(bb.author || "", "he");
+          return joinAuthorsDisplay(resolveBookAuthors(ba), ba.author).localeCompare(joinAuthorsDisplay(resolveBookAuthors(bb), bb.author), "he");
         case "publisher_asc":
           return (ba.publisher || "").localeCompare(bb.publisher || "", "he");
         case "year_desc":
@@ -164,7 +210,7 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
       }
     });
     return copy;
-  }, [books, queryText, statusFilter, selectedCabinetId, setTypeFilter, sortBy]);
+  }, [books, queryText, statusFilter, selectedCabinetId, setTypeFilter, authorFilter, sortBy]);
 
   const visibleResults = filteredResults.slice(0, 120);
 
@@ -302,11 +348,27 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
         <select
           value={setTypeFilter}
           onChange={(e) => setSetTypeFilter(e.target.value as any)}
-          className="min-h-[38px] rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] px-2.5 text-xs font-semibold text-[var(--otzar-text)] outline-none"
+          className="min-h-[44px] rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] px-2.5 text-xs font-semibold text-[var(--otzar-text)] outline-none"
         >
           <option value="all">הכל (סט/בודד)</option>
           <option value="set_only">סטים בלבד</option>
           <option value="single_only">בודדים בלבד</option>
+        </select>
+        <select
+          value={authorFilter}
+          onChange={(e) => setAuthorFilter(e.target.value)}
+          aria-label="סינון לפי מחבר"
+          className="min-h-[44px] max-w-[200px] rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] px-2.5 text-xs font-semibold text-[var(--otzar-text)] outline-none"
+        >
+          <option value="all">כל המחברים</option>
+          {authorsFilterOptions.multiCount > 0 && (
+            <option value="__multi__">מספר מחברים ({authorsFilterOptions.multiCount})</option>
+          )}
+          {authorsFilterOptions.opts.map((a) => (
+            <option key={a.key} value={a.key}>
+              {a.label} ({a.count})
+            </option>
+          ))}
         </select>
       </div>
 
@@ -380,10 +442,12 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
                 const displayParts = formatBookDisplayParts(book, sameSet, meta.book_display_layout, {
                   mode: "mobile_list",
                 });
+                const bookAuthors = resolveBookAuthors(book);
+                const authorLabel = bookAuthors.length >= 2 ? `מספר מחברים (${bookAuthors.length})` : (bookAuthors[0] || book.author);
                 const metaParts = displayParts.isCustomRule
                   ? [
                       ...displayParts.subtitleParts,
-                      book.author,
+                      authorLabel,
                       locParts.join(" · "),
                       book.barcode ? `#${book.barcode}` : "",
                     ].filter(Boolean)
@@ -393,7 +457,7 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
                       book.volume ? `חלק ${book.volume}` : "",
                       book.coverage_range ? `כיסוי: ${book.coverage_range}` : "",
                       book.set_global_number != null ? `כרך #${book.set_global_number}` : "",
-                      book.author,
+                      authorLabel,
                       locParts.join(" · "),
                       book.barcode ? `#${book.barcode}` : "",
                     ].filter(Boolean);
@@ -471,6 +535,8 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
                 const detailParts = formatBookDisplayParts(selectedBook, sameSet, meta.book_display_layout, {
                   mode: "mobile_detail",
                 });
+                const selectedAuthors = resolveBookAuthors(selectedBook);
+                const selectedAuthorsText = selectedAuthors.length >= 2 ? `מחברים (${selectedAuthors.length}): ${selectedAuthors.join(", ")}` : (selectedAuthors[0] || selectedBook.author);
                 return (
                   <div className="min-w-0">
                     <h2 className="text-lg font-bold leading-snug text-[var(--otzar-text)] flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
@@ -491,7 +557,7 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
                           </p>
                         )}
                         <p className="mt-0.5 text-sm text-[var(--otzar-text-muted)]">
-                          {[selectedBook.author, selectedBook.publisher, selectedBook.pub_year]
+                          {[selectedAuthorsText, selectedBook.publisher, selectedBook.pub_year]
                             .filter(Boolean)
                             .join(" · ") || "פרטי מחבר/הוצאה לא צוינו"}
                         </p>
@@ -519,7 +585,7 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
                           </p>
                         )}
                         <p className="mt-0.5 text-sm text-[var(--otzar-text-muted)]">
-                          {[selectedBook.author, selectedBook.publisher, selectedBook.pub_year]
+                          {[selectedAuthorsText, selectedBook.publisher, selectedBook.pub_year]
                             .filter(Boolean)
                             .join(" · ") || "פרטי מחבר/הוצאה לא צוינו"}
                         </p>

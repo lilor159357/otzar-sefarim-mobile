@@ -356,6 +356,7 @@ export class MobileOtzarClient {
         set_global_number: raw.set_global_number != null ? Number(raw.set_global_number) : null,
         coverage_range: raw.coverage_range ? String(raw.coverage_range) : undefined,
         author: String(raw.author || ""),
+        authors_json: raw.authors_json ? String(raw.authors_json) : Array.isArray(raw.authors) ? JSON.stringify(raw.authors) : undefined,
         volume: String(raw.volume || ""),
         publisher: String(raw.publisher || ""),
         pub_year: String(raw.pub_year || ""),

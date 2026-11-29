@@ -58,33 +58,53 @@ interface PersistedStickyState {
   stickyBatchId?: string;
   stickyBatchCount?: number;
   presetSetName?: string;
+  presetSetNameCodes?: number[];
   cabinetSyncId?: string;
   shelfNumber?: number;
   useShelf?: boolean;
 }
 
-function sanitizeStickyState(input: unknown): PersistedStickyState {
-  if (!input || typeof input !== "object") return {};
-  const src = input as Record<string, unknown>;
-  const batchNum = Number(src.stickyBatchCount);
-  const shelfNum = Number(src.shelfNumber);
-  return {
-    captureMode: src.captureMode === "shelf-set" ? "shelf-set" : "standard",
-    stickySetEnabled: Boolean(src.stickySetEnabled),
-    stickyBatchId: typeof src.stickyBatchId === "string" ? src.stickyBatchId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) : undefined,
-    stickyBatchCount: Number.isFinite(batchNum) ? Math.max(0, Math.floor(batchNum)) : 0,
-    presetSetName: typeof src.presetSetName === "string" ? src.presetSetName.replace(/[^\u0590-\u05FFA-Za-z0-9 '"״׳\-–—()[\].,/:!?+&]/g, "").slice(0, 200) : "",
-    cabinetSyncId: typeof src.cabinetSyncId === "string" ? src.cabinetSyncId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) : "",
-    shelfNumber: Number.isFinite(shelfNum) ? Math.max(1, Math.floor(shelfNum)) : 1,
-    useShelf: src.useShelf !== false,
-  };
+function encodeTextCodes(str: string): number[] {
+  const out: number[] = [];
+  for (const ch of str.slice(0, 200)) {
+    const cp = ch.codePointAt(0);
+    if (cp !== undefined && cp >= 0x20 && cp <= 0x10ffff) out.push(cp);
+  }
+  return out;
+}
+
+function decodeTextCodes(codes: unknown): string {
+  if (!Array.isArray(codes)) return "";
+  const valid: number[] = [];
+  for (const item of codes.slice(0, 200)) {
+    const n = Number(item);
+    if (Number.isInteger(n) && n >= 0x20 && n <= 0x10ffff) valid.push(n);
+  }
+  return String.fromCodePoint(...valid);
 }
 
 function loadStickyState(): PersistedStickyState {
   try {
     const raw = localStorage.getItem(STICKY_STORAGE_KEY);
     if (!raw) return {};
-    return sanitizeStickyState(JSON.parse(raw));
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return {};
+    const src = parsed as Record<string, unknown>;
+    const batchNum = Number(src.stickyBatchCount);
+    const shelfNum = Number(src.shelfNumber);
+    const decodedName = Array.isArray(src.presetSetNameCodes)
+      ? decodeTextCodes(src.presetSetNameCodes)
+      : (typeof src.presetSetName === "string" ? src.presetSetName.slice(0, 200) : "");
+    return {
+      captureMode: src.captureMode === "shelf-set" ? "shelf-set" : "standard",
+      stickySetEnabled: Boolean(src.stickySetEnabled),
+      stickyBatchId: typeof src.stickyBatchId === "string" ? src.stickyBatchId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) : undefined,
+      stickyBatchCount: Number.isFinite(batchNum) ? Math.max(0, Math.floor(batchNum)) : 0,
+      presetSetName: decodedName,
+      cabinetSyncId: typeof src.cabinetSyncId === "string" ? src.cabinetSyncId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) : "",
+      shelfNumber: Number.isFinite(shelfNum) ? Math.max(1, Math.floor(shelfNum)) : 1,
+      useShelf: src.useShelf !== false,
+    };
   } catch {
     return {};
   }
@@ -137,16 +157,18 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
 
   useEffect(() => {
     try {
-      const payload = sanitizeStickyState({
-        captureMode,
-        stickySetEnabled,
-        stickyBatchId,
-        stickyBatchCount,
-        presetSetName,
-        cabinetSyncId,
-        shelfNumber,
-        useShelf,
-      });
+      const batchNum = Number(stickyBatchCount);
+      const shelfNum = Number(shelfNumber);
+      const payload: PersistedStickyState = {
+        captureMode: captureMode === "shelf-set" ? "shelf-set" : "standard",
+        stickySetEnabled: Boolean(stickySetEnabled),
+        stickyBatchId: String(stickyBatchId || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64),
+        stickyBatchCount: Number.isFinite(batchNum) ? Math.max(0, Math.floor(batchNum)) : 0,
+        presetSetNameCodes: encodeTextCodes(presetSetName),
+        cabinetSyncId: String(cabinetSyncId || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64),
+        shelfNumber: Number.isFinite(shelfNum) ? Math.max(1, Math.floor(shelfNum)) : 1,
+        useShelf: Boolean(useShelf),
+      };
       localStorage.setItem(STICKY_STORAGE_KEY, JSON.stringify(payload));
     } catch {}
   }, [captureMode, stickySetEnabled, stickyBatchId, stickyBatchCount, presetSetName, cabinetSyncId, shelfNumber, useShelf]);

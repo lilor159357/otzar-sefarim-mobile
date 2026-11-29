@@ -73,7 +73,7 @@ function sanitizeStickyState(input: unknown): PersistedStickyState {
     stickySetEnabled: Boolean(src.stickySetEnabled),
     stickyBatchId: typeof src.stickyBatchId === "string" ? src.stickyBatchId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) : undefined,
     stickyBatchCount: Number.isFinite(batchNum) ? Math.max(0, Math.floor(batchNum)) : 0,
-    presetSetName: typeof src.presetSetName === "string" ? src.presetSetName.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 200) : "",
+    presetSetName: typeof src.presetSetName === "string" ? src.presetSetName.replace(/[^\u0590-\u05FFA-Za-z0-9 '"״׳\-–—()[\].,/:!?+&]/g, "").slice(0, 200) : "",
     cabinetSyncId: typeof src.cabinetSyncId === "string" ? src.cabinetSyncId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) : "",
     shelfNumber: Number.isFinite(shelfNum) ? Math.max(1, Math.floor(shelfNum)) : 1,
     useShelf: src.useShelf !== false,

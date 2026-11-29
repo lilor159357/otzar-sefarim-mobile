@@ -1055,8 +1055,9 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
           <h2 className="text-sm font-bold text-[var(--otzar-text)]">שיוך ברירת מחדל לספרים שייזוהו (אופציונלי)</h2>
 
           <div className="space-y-2">
-            <label className="block text-xs font-medium text-[var(--otzar-text-muted)]">ארון יעד</label>
+            <label htmlFor="ai-relay-cabinet-select" className="block text-xs font-medium text-[var(--otzar-text-muted)]">ארון יעד</label>
             <select
+              id="ai-relay-cabinet-select"
               value={cabinetSyncId}
               onChange={(e) => {
                 const matched = cabinets.find((c) => c.sync_id === e.target.value);

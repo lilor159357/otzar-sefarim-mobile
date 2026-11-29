@@ -568,13 +568,18 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
 
       {/* Book Detail Bottom Sheet */}
       {selectedBook && (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 sm:items-center sm:p-4"
-          onClick={() => setSelectedBook(null)}
-        >
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 sm:items-center sm:p-4">
+          <button
+            type="button"
+            aria-label="סגור פרטי ספר"
+            tabIndex={-1}
+            onClick={() => setSelectedBook(null)}
+            className="fixed inset-0 cursor-default bg-transparent"
+          />
           <div
-            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-[var(--otzar-bg)] p-4 pb-6 shadow-2xl sm:rounded-3xl"
-            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            className="relative z-10 max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-[var(--otzar-bg)] p-4 pb-6 shadow-2xl sm:rounded-3xl"
           >
             <div className="mx-auto mb-3 h-1.5 w-12 rounded-full bg-[var(--otzar-border-muted)] sm:hidden" />
 

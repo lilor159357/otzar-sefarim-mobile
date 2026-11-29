@@ -678,16 +678,15 @@ export const ConnectionTab: React.FC<ConnectionTabProps> = ({
             </div>
 
             <div className="space-y-2 rounded-xl bg-[var(--otzar-surface-alt)] p-3 text-xs">
-              <label className="flex cursor-pointer items-center justify-between gap-3">
-                <div>
-                  <span className="block font-semibold text-[var(--otzar-text)]">
-                    בדיקת עדכונים אוטומטית בהפעלה
-                  </span>
-                  <span className="text-[11px] text-[var(--otzar-text-muted)]">
+              <div className="flex items-center justify-between gap-3">
+                <label htmlFor="conn-auto-check-launch" className="flex-1 cursor-pointer font-semibold text-[var(--otzar-text)]">
+                  בדיקת עדכונים אוטומטית בהפעלה
+                  <span className="block font-normal text-[11px] text-[var(--otzar-text-muted)]">
                     בודק מול GitHub Releases בכל פתיחת אפליקציה
                   </span>
-                </div>
+                </label>
                 <input
+                  id="conn-auto-check-launch"
                   type="checkbox"
                   checked={updatePrefs.autoCheckOnLaunch}
                   onChange={(e) =>
@@ -695,18 +694,17 @@ export const ConnectionTab: React.FC<ConnectionTabProps> = ({
                   }
                   className="h-5 w-5 accent-[var(--otzar-accent)]"
                 />
-              </label>
+              </div>
 
-              <label className="flex cursor-pointer items-center justify-between gap-3 border-t border-[var(--otzar-border-muted)] pt-2">
-                <div>
-                  <span className="block font-semibold text-[var(--otzar-text)]">
-                    הורד והצע התקנה אוטומטית כשזמין עדכון
-                  </span>
-                  <span className="text-[11px] text-[var(--otzar-text-muted)]">
+              <div className="flex items-center justify-between gap-3 border-t border-[var(--otzar-border-muted)] pt-2">
+                <label htmlFor="conn-auto-download-prompt" className="flex-1 cursor-pointer font-semibold text-[var(--otzar-text)]">
+                  הורד והצע התקנה אוטומטית כשזמין עדכון
+                  <span className="block font-normal text-[11px] text-[var(--otzar-text-muted)]">
                     מוריד את העדכון מיד ברקע ומקפיץ את מסך ההתקנה (דורש אישור התקנה במכשיר)
                   </span>
-                </div>
+                </label>
                 <input
+                  id="conn-auto-download-prompt"
                   type="checkbox"
                   checked={updatePrefs.autoDownloadAndPrompt}
                   onChange={(e) =>
@@ -714,7 +712,7 @@ export const ConnectionTab: React.FC<ConnectionTabProps> = ({
                   }
                   className="h-5 w-5 accent-[var(--otzar-accent)]"
                 />
-              </label>
+              </div>
             </div>
 
             <div className="flex items-center justify-between gap-2 text-xs text-[var(--otzar-text-muted)]">

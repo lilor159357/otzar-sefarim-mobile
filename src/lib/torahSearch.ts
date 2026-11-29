@@ -312,9 +312,13 @@ export function searchMobileBooks(books: BookDoc[], rawQuery: string): ScoredMob
       }
     }
 
+    const rawVolStr = String(book.volume || "").trim();
+    const hasVolDashRange = rawVolStr.split(/[-–—]+/).some((part, idx, arr) =>
+      idx < arr.length - 1 && /\d$/.test(part.trimEnd()) && /^\d/.test(arr[idx + 1].trimStart())
+    );
     const rawCoverageSource =
       String(book.coverage_range || "").trim() ||
-      (/(סימנ|סימן|דפ|דף|פרק|\d+\s*[\-–—]+\s*\d+)/.test(String(book.volume || "")) ? String(book.volume || "").trim() : "");
+      (/(?:סימנ|סימן|דפ|דף|פרק)/.test(rawVolStr) || hasVolDashRange ? rawVolStr : "");
     if (rawCoverageSource && coverageTargets.length > 0 && (hasExplicitCoverageTarget || unmatchedTokens.length > 0)) {
       const covMatch = matchCoverageRange(rawCoverageSource, coverageTargets);
       if (covMatch) {

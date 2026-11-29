@@ -682,7 +682,10 @@ export class MobileOtzarClient {
     if (!this.firestore) {
       throw new Error("המכשיר לא מחובר לענן Firebase כרגע.");
     }
-    const reportId = `mobrep_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const randBytes = new Uint8Array(4);
+    globalThis.crypto.getRandomValues(randBytes);
+    const randHex = Array.from(randBytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    const reportId = `mobrep_${Date.now()}_${randHex}`;
     await setDoc(doc(this.firestore, "bug_reports", reportId), {
       report_id: reportId,
       title: params.title,

@@ -63,12 +63,28 @@ interface PersistedStickyState {
   useShelf?: boolean;
 }
 
+function sanitizeStickyState(input: unknown): PersistedStickyState {
+  if (!input || typeof input !== "object") return {};
+  const src = input as Record<string, unknown>;
+  const batchNum = Number(src.stickyBatchCount);
+  const shelfNum = Number(src.shelfNumber);
+  return {
+    captureMode: src.captureMode === "shelf-set" ? "shelf-set" : "standard",
+    stickySetEnabled: Boolean(src.stickySetEnabled),
+    stickyBatchId: typeof src.stickyBatchId === "string" ? src.stickyBatchId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) : undefined,
+    stickyBatchCount: Number.isFinite(batchNum) ? Math.max(0, Math.floor(batchNum)) : 0,
+    presetSetName: typeof src.presetSetName === "string" ? src.presetSetName.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 200) : "",
+    cabinetSyncId: typeof src.cabinetSyncId === "string" ? src.cabinetSyncId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) : "",
+    shelfNumber: Number.isFinite(shelfNum) ? Math.max(1, Math.floor(shelfNum)) : 1,
+    useShelf: src.useShelf !== false,
+  };
+}
+
 function loadStickyState(): PersistedStickyState {
   try {
     const raw = localStorage.getItem(STICKY_STORAGE_KEY);
     if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" ? parsed : {};
+    return sanitizeStickyState(JSON.parse(raw));
   } catch {
     return {};
   }
@@ -121,7 +137,7 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
 
   useEffect(() => {
     try {
-      const payload: PersistedStickyState = {
+      const payload = sanitizeStickyState({
         captureMode,
         stickySetEnabled,
         stickyBatchId,
@@ -130,7 +146,7 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
         cabinetSyncId,
         shelfNumber,
         useShelf,
-      };
+      });
       localStorage.setItem(STICKY_STORAGE_KEY, JSON.stringify(payload));
     } catch {}
   }, [captureMode, stickySetEnabled, stickyBatchId, stickyBatchCount, presetSetName, cabinetSyncId, shelfNumber, useShelf]);

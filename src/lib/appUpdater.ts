@@ -83,10 +83,10 @@ export function normalizeVersion(v: string | null | undefined): string {
 export function compareVersions(a: string, b: string): number {
   const pa = normalizeVersion(a)
     .split(".")
-    .map((n) => parseInt(n, 10) || 0);
+    .map((n) => Number.parseInt(n, 10) || 0);
   const pb = normalizeVersion(b)
     .split(".")
-    .map((n) => parseInt(n, 10) || 0);
+    .map((n) => Number.parseInt(n, 10) || 0);
   const len = Math.max(pa.length, pb.length, 3);
   for (let i = 0; i < len; i++) {
     const va = pa[i] ?? 0;

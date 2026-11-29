@@ -97,7 +97,7 @@ const buildGradlePath = path.join(androidDir, "app", "build.gradle");
 if (fs.existsSync(pkgPath) && fs.existsSync(buildGradlePath)) {
   const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
   const ver = String(pkg.version || "1.0.0").trim();
-  const parts = ver.split(".").map((n) => parseInt(n, 10) || 0);
+  const parts = ver.split(".").map((n) => Number.parseInt(n, 10) || 0);
   const versionCode = (parts[0] || 1) * 10000 + (parts[1] || 0) * 100 + (parts[2] || 0);
   let gradle = fs.readFileSync(buildGradlePath, "utf8");
   gradle = gradle
@@ -176,8 +176,9 @@ const detectedMain = findMainActivity(javaBaseDir);
 if (detectedMain) {
   mainActivityPath = detectedMain;
   const src = fs.readFileSync(detectedMain, "utf8");
-  const m = src.match(/^\s*package\s+([\w.]+)\s*;/m);
-  if (m) pkgName = m[1];
+  const pkgLine = src.split(/\r?\n/).map((l) => l.trim()).find((l) => l.startsWith("package ") && l.endsWith(";"));
+  const candidatePkg = pkgLine ? pkgLine.slice("package ".length, -1).trim() : "";
+  if (candidatePkg && /^[\w.]+$/.test(candidatePkg)) pkgName = candidatePkg;
 }
 
 const pluginDir = path.dirname(mainActivityPath);

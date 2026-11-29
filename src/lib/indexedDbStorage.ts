@@ -34,7 +34,7 @@ export async function idbGet<T = unknown>(key: string): Promise<T | null> {
       const store = tx.objectStore(STORE_NAME);
       const req = store.get(key);
       req.onsuccess = () => resolve((req.result as T) ?? null);
-      req.onerror = () => reject(req.error);
+      req.onerror = () => reject(req.error ?? new Error("IndexedDB get failed"));
     });
   } catch {
     return (memoryFallback.get(key) as T) ?? null;
@@ -50,7 +50,7 @@ export async function idbSet<T = unknown>(key: string, value: T): Promise<void> 
       const store = tx.objectStore(STORE_NAME);
       const req = store.put(value, key);
       req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
+      req.onerror = () => reject(req.error ?? new Error("IndexedDB set failed"));
     });
   } catch {
     // Non-fatal fallback
@@ -66,7 +66,7 @@ export async function idbRemove(key: string): Promise<void> {
       const store = tx.objectStore(STORE_NAME);
       const req = store.delete(key);
       req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
+      req.onerror = () => reject(req.error ?? new Error("IndexedDB remove failed"));
     });
   } catch {
     // Non-fatal

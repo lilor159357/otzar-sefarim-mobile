@@ -74,16 +74,24 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
   const [selectedBook, setSelectedBook] = useState<BookDoc | null>(null);
   const [sheetShowMap, setSheetShowMap] = useState(true);
   const [expandedVolGroup, setExpandedVolGroup] = useState<string | null>(null);
+  const ALLOWED_MOBILE_SORTS = [
+    "default", "volumes_asc", "volumes_desc", "torah_order",
+    "title_asc", "title_desc", "author_asc", "publisher_asc",
+    "year_desc", "location_asc",
+  ] as const;
+  const sanitizeMobileSortBy = (val: unknown): string =>
+    ALLOWED_MOBILE_SORTS.find((k) => k === val) ?? "default";
+
   const [sortBy, setSortBy] = useState<string>(() => {
     try {
-      return localStorage.getItem("otzar_mobile_search_sort") || "default";
+      return sanitizeMobileSortBy(localStorage.getItem("otzar_mobile_search_sort"));
     } catch {
       return "default";
     }
   });
   useEffect(() => {
     try {
-      localStorage.setItem("otzar_mobile_search_sort", sortBy);
+      localStorage.setItem("otzar_mobile_search_sort", sanitizeMobileSortBy(sortBy));
     } catch {}
   }, [sortBy]);
   const [setTypeFilter, setSetTypeFilter] = useState<"all" | "set_only" | "single_only">("all");
@@ -337,7 +345,7 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
           <ArrowUpDown className="h-3.5 w-3.5 text-[var(--otzar-text-muted)] shrink-0" />
           <select
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value)}
+            onChange={(e) => setSortBy(sanitizeMobileSortBy(e.target.value))}
             className="min-h-[38px] w-full rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] px-2.5 text-xs font-semibold text-[var(--otzar-text)] outline-none"
           >
             <option value="default">מיון: התאמה לחיפוש</option>

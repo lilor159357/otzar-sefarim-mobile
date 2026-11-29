@@ -12,6 +12,11 @@ import {
   normalizeAuthorFilterKey,
   joinAuthorsDisplay,
   isMultiAuthorBook,
+  resolveBookTitles,
+  joinTitlesDisplay,
+  resolveBookCategories,
+  normalizeCategoriesList,
+  joinCategoriesDisplay,
   type MobileSetSubSeriesSection,
   type MobileSetVolumeGroup,
 } from "../lib/torahSearch.ts";
@@ -83,6 +88,17 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
   }, [sortBy]);
   const [setTypeFilter, setSetTypeFilter] = useState<"all" | "set_only" | "single_only">("all");
   const [authorFilter, setAuthorFilter] = useState<string>("all");
+  const [categoryFilter, setCategoryFilter] = useState<string>("all");
+
+  const categories = useMemo(() => {
+    const set = new Set<string>();
+    for (const b of books) {
+      for (const c of resolveBookCategories(b)) {
+        if (c) set.add(c);
+      }
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, "he"));
+  }, [books]);
 
   const authorsFilterOptions = useMemo(() => {
     const groups = new Map<string, { variants: Map<string, number>; bookCount: number }>();
@@ -175,6 +191,9 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
       if (authorFilter !== "all" && authorFilter !== "__multi__") {
         if (!resolveBookAuthors(book).some((a) => (normalizeAuthorFilterKey(a) || a.toLowerCase()) === authorFilter)) return false;
       }
+      if (categoryFilter !== "all") {
+        if (!resolveBookCategories(book).includes(categoryFilter)) return false;
+      }
       return true;
     });
     if (sortBy === "default") return filtered;
@@ -210,7 +229,7 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
       }
     });
     return copy;
-  }, [books, queryText, statusFilter, selectedCabinetId, setTypeFilter, authorFilter, sortBy]);
+  }, [books, queryText, statusFilter, selectedCabinetId, setTypeFilter, authorFilter, categoryFilter, sortBy]);
 
   const visibleResults = filteredResults.slice(0, 120);
 
@@ -355,6 +374,19 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
           <option value="single_only">בודדים בלבד</option>
         </select>
         <select
+          value={categoryFilter}
+          onChange={(e) => setCategoryFilter(e.target.value)}
+          aria-label="סינון לפי קטגוריה"
+          className="min-h-[44px] max-w-[170px] rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] px-2.5 text-xs font-semibold text-[var(--otzar-text)] outline-none"
+        >
+          <option value="all">כל הקטגוריות</option>
+          {categories.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </select>
+        <select
           value={authorFilter}
           onChange={(e) => setAuthorFilter(e.target.value)}
           aria-label="סינון לפי מחבר"
@@ -478,6 +510,15 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
                           <span className="text-[15px] font-semibold text-[var(--otzar-text)] whitespace-normal break-words">
                             {book.title}
                           </span>
+                          {(() => {
+                            const extraTitles = resolveBookTitles(book).slice(1);
+                            if (extraTitles.length === 0) return null;
+                            return (
+                              <span className="text-xs text-[var(--otzar-text-muted)] font-normal whitespace-normal break-words">
+                                (גם: {extraTitles.join(" · ")})
+                              </span>
+                            );
+                          })()}
                           {displayParts.headerParts.length > 0 && (
                             <span className="text-[14px] font-normal text-[var(--otzar-text-muted)] whitespace-normal break-words">
                               · {displayParts.headerParts.join(" · ")}
@@ -629,7 +670,7 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
               <div>
                 <span className="block text-xs text-[var(--otzar-text-muted)]">נושא / קטגוריה</span>
                 <span className="font-semibold text-[var(--otzar-text)]">
-                  {selectedBook.category || "כללי"}
+                  {joinCategoriesDisplay(resolveBookCategories(selectedBook)) || selectedBook.category || "כללי"}
                 </span>
               </div>
             </div>

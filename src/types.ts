@@ -42,6 +42,8 @@ export interface BookDoc {
   barcode: string;
   barcode_status?: string;
   title: string;
+  titles_json?: string;
+  titles?: string[];
   set_name?: string;
   sub_series?: string;
   set_global_number?: number | null;
@@ -53,6 +55,8 @@ export interface BookDoc {
   pub_year: string;
   edition: string;
   category: string;
+  categories_json?: string;
+  categories?: string[];
   format_size?: string;
   thickness_mm?: number | null;
   tags: string[];

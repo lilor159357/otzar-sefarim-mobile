@@ -2,11 +2,13 @@ export interface CompressedCapture {
   base64: string;
   previewUrl: string;
   byteSize: number;
+  rotation?: number;
 }
 
 export async function compressImageDataUrl(
   dataUrlOrBlobUrl: string,
-  maxBytesB64 = 500000
+  maxBytesB64 = 500000,
+  rotation = 0
 ): Promise<CompressedCapture> {
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
     const el = new Image();
@@ -25,20 +27,35 @@ export async function compressImageDataUrl(
     { maxDim: 480, quality: 0.28 },
   ];
 
-  let bestResult: CompressedCapture | null = null;
+  const normRot = ((Math.round(rotation / 90) * 90) % 360 + 360) % 360;
+  const isRotated90or270 = normRot === 90 || normRot === 270;
+  const origW = img.width || 1;
+  const origH = img.height || 1;
 
+  let bestResult: CompressedCapture | null = null;
   for (const step of steps) {
-    const ratio = Math.min(1, step.maxDim / Math.max(img.width || 1, img.height || 1));
-    const targetW = Math.max(1, Math.round(img.width * ratio));
-    const targetH = Math.max(1, Math.round(img.height * ratio));
+    const ratio = Math.min(1, step.maxDim / Math.max(origW, origH));
+    const drawW = Math.max(1, Math.round(origW * ratio));
+    const drawH = Math.max(1, Math.round(origH * ratio));
 
     const canvas = document.createElement("canvas");
-    canvas.width = targetW;
-    canvas.height = targetH;
+    canvas.width = isRotated90or270 ? drawH : drawW;
+    canvas.height = isRotated90or270 ? drawW : drawH;
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("שגיאה בעיבוד התמונה");
 
-    ctx.drawImage(img, 0, 0, targetW, targetH);
+    if (normRot === 90) {
+      ctx.translate(canvas.width, 0);
+      ctx.rotate((90 * Math.PI) / 180);
+    } else if (normRot === 180) {
+      ctx.translate(canvas.width, canvas.height);
+      ctx.rotate((180 * Math.PI) / 180);
+    } else if (normRot === 270) {
+      ctx.translate(0, canvas.height);
+      ctx.rotate((270 * Math.PI) / 180);
+    }
+    ctx.drawImage(img, 0, 0, drawW, drawH);
+
     const jpegDataUrl = canvas.toDataURL("image/jpeg", step.quality);
     const b64 = jpegDataUrl.includes(",") ? jpegDataUrl.split(",")[1] : jpegDataUrl;
 
@@ -46,6 +63,7 @@ export async function compressImageDataUrl(
       base64: b64,
       previewUrl: jpegDataUrl,
       byteSize: Math.round((b64.length * 3) / 4),
+      rotation: normRot,
     };
 
     if (b64.length <= maxBytesB64) {
@@ -64,14 +82,6 @@ export async function compressBatchForRelay(
 ): Promise<{ mainBase64: string; extraBase64s: string[] }> {
   if (captures.length === 0) {
     throw new Error("אין תמונות לשליחה");
-  }
-
-  const currentTotal = captures.reduce((acc, c) => acc + (c.base64?.length || 0), 0);
-  if (currentTotal <= maxTotalB64Chars) {
-    return {
-      mainBase64: captures[0].base64,
-      extraBase64s: captures.slice(1).map((c) => c.base64),
-    };
   }
 
   const count = captures.length;
@@ -98,11 +108,13 @@ export async function compressBatchForRelay(
   for (let i = 0; i < captures.length; i++) {
     const targetBudget = getBudgetForIndex(i);
     const item = captures[i];
-    if (item.base64.length <= targetBudget) {
+    const needsRotationBake = (item.rotation || 0) % 360 !== 0;
+
+    if (item.base64.length <= targetBudget && !needsRotationBake) {
       outBase64s.push(item.base64);
     } else {
       const src = item.previewUrl || `data:image/jpeg;base64,${item.base64}`;
-      const recompressed = await compressImageDataUrl(src, targetBudget);
+      const recompressed = await compressImageDataUrl(src, targetBudget, item.rotation || 0);
       outBase64s.push(recompressed.base64);
     }
   }

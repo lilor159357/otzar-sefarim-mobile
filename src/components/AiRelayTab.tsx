@@ -14,6 +14,7 @@ import {
   BookCopy,
   Layers,
   RotateCcw,
+  RotateCw,
   Search,
   X,
 } from "lucide-react";
@@ -786,10 +787,25 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
                       key={idx}
                       className="relative overflow-hidden rounded-xl border border-[var(--otzar-border-muted)] bg-slate-950"
                     >
-                      <img src={tp.previewUrl} alt={`שער ${idx + 1}`} className="h-24 w-full object-contain" />
+                      <img src={tp.previewUrl} alt={`שער ${idx + 1}`} className="h-24 w-full object-contain transition-transform duration-200" style={{ transform: tp.rotation ? `rotate(${tp.rotation}deg)` : undefined }} />
                       <div className="bg-[var(--otzar-bg)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--otzar-accent)] tabular-nums truncate">
                         {idx === 0 ? "שער ראשי" : `פרטים ${idx + 1}`} · {Math.round(tp.byteSize / 1024)}K
                       </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setShelfTitlePhotos((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, rotation: ((item.rotation || 0) + 90) % 360 } : item
+                            )
+                          )
+                        }
+                        aria-label="סובב 90°"
+                        title="סובב 90°"
+                        className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-slate-900/80 text-white hover:bg-slate-800"
+                      >
+                        <RotateCw className="h-3 w-3" />
+                      </button>
                       <button
                         type="button"
                         onClick={() => setShelfTitlePhotos((prev) => prev.filter((_, i) => i !== idx))}
@@ -839,7 +855,22 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
                 <div className="grid grid-cols-3 gap-2 pt-1">
                   {shelfSpinePhotos.map((sp, idx) => (
                     <div key={idx} className="relative overflow-hidden rounded-xl border border-[var(--otzar-border-muted)] bg-slate-950">
-                      <img src={sp.previewUrl} alt={`שדרות ${idx + 1}`} className="h-24 w-full object-cover" />
+                      <img src={sp.previewUrl} alt={`שדרות ${idx + 1}`} className="h-24 w-full object-cover transition-transform duration-200" style={{ transform: sp.rotation ? `rotate(${sp.rotation}deg)` : undefined }} />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setShelfSpinePhotos((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, rotation: ((item.rotation || 0) + 90) % 360 } : item
+                            )
+                          )
+                        }
+                        aria-label="סובב 90°"
+                        title="סובב 90°"
+                        className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-slate-900/80 text-white hover:bg-slate-800"
+                      >
+                        <RotateCw className="h-3 w-3" />
+                      </button>
                       <button
                         type="button"
                         onClick={() => setShelfSpinePhotos((prev) => prev.filter((_, i) => i !== idx))}
@@ -921,13 +952,29 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
                   <img
                     src={p.previewUrl}
                     alt={`תמונה ${idx + 1}`}
-                    className="h-36 w-full object-cover"
+                    className="h-36 w-full object-cover transition-transform duration-200"
+                    style={{ transform: p.rotation ? `rotate(${p.rotation}deg)` : undefined }}
                   />
                   <div className="flex items-center justify-between bg-[var(--otzar-bg)] px-2 py-1 text-[11px] tabular-nums">
                     <span className={idx === 0 ? "font-bold text-[var(--otzar-accent)]" : "text-[var(--otzar-text-muted)]"}>
                       {idx === 0 ? "ראשית" : `נוספת ${idx}`} · {Math.round(p.byteSize / 1024)}KB
                     </span>
                     <div className="flex items-center">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPhotos((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, rotation: ((item.rotation || 0) + 90) % 360 } : item
+                            )
+                          )
+                        }
+                        aria-label="סובב 90°"
+                        title="סובב 90° ליישור"
+                        className="flex h-9 w-9 items-center justify-center text-[var(--otzar-text)]"
+                      >
+                        <RotateCw className="h-4 w-4" />
+                      </button>
                       {idx > 0 && (
                         <button
                           type="button"

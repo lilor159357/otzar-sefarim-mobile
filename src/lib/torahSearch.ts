@@ -20,6 +20,17 @@ import {
   joinAuthorsDisplay,
   resolveBookAuthors,
   isMultiAuthorBook,
+  normalizeTitlesList,
+  parseTitlesJson,
+  joinTitlesDisplay,
+  resolveBookTitles,
+  isMultiTitleBook,
+  formatExtraTitlesDisplay,
+  normalizeCategoriesList,
+  parseCategoriesJson,
+  joinCategoriesDisplay,
+  resolveBookCategories,
+  isMultiCategoryBook,
   type BookDisplayLayoutConfig,
 } from "../../shared/torah/volumeAndCoverage.ts";
 
@@ -33,6 +44,17 @@ export {
   joinAuthorsDisplay,
   resolveBookAuthors,
   isMultiAuthorBook,
+  normalizeTitlesList,
+  parseTitlesJson,
+  joinTitlesDisplay,
+  resolveBookTitles,
+  isMultiTitleBook,
+  formatExtraTitlesDisplay,
+  normalizeCategoriesList,
+  parseCategoriesJson,
+  joinCategoriesDisplay,
+  resolveBookCategories,
+  isMultiCategoryBook,
   type BookDisplayLayoutConfig,
 };
 
@@ -163,14 +185,18 @@ export function searchMobileBooks(books: BookDoc[], rawQuery: string): ScoredMob
       results.push({ book, score: 850, matchHint: "ברקוד" });
       continue;
     }
-    const normTitle = normalizeHebrewText(book.title);
+    const resolvedTitles = resolveBookTitles(book);
+    const normTitles = resolvedTitles.map((t) => normalizeHebrewText(t)).filter(Boolean);
+    const normTitle = normTitles.join(" ") || normalizeHebrewText(book.title);
     const normSetName = normalizeHebrewText(book.set_name || "");
     const normSubSeries = normalizeHebrewText(book.sub_series || "");
     const normCoverage = normalizeHebrewText(book.coverage_range || "");
     const resolvedAuthors = resolveBookAuthors(book);
     const normAuthors = resolvedAuthors.map((a) => normalizeHebrewText(a)).filter(Boolean);
     const normAuthor = normAuthors.join(" ") || normalizeHebrewText(book.author);
-    const normCategory = normalizeHebrewText(book.category);
+    const resolvedCategories = resolveBookCategories(book);
+    const normCategories = resolvedCategories.map((c) => normalizeHebrewText(c)).filter(Boolean);
+    const normCategory = normCategories.join(" ") || normalizeHebrewText(book.category);
     const normVolume = normalizeHebrewText(book.volume);
     const normPublisher = normalizeHebrewText(book.publisher);
     const normPubYear = normalizeHebrewText(book.pub_year || "");

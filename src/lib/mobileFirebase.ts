@@ -12,9 +12,14 @@ import {
   orderBy,
   query,
   setDoc,
+  startAfter,
   where,
   writeBatch,
+  type DocumentData,
   type Firestore,
+  type QueryConstraint,
+  type QueryDocumentSnapshot,
+  type QuerySnapshot,
   type Unsubscribe,
 } from "firebase/firestore";
 import type { StringOverrideRecord } from "../../shared/strings/engine.ts";
@@ -48,6 +53,8 @@ export interface MobileLibraryCache {
     loan: string;
   };
   lastSyncAt: string | null;
+  lastFullReconcileAt?: string | null;
+  reconcileVersion?: number;
 }
 
 function defaultCache(): MobileLibraryCache {
@@ -59,6 +66,8 @@ function defaultCache(): MobileLibraryCache {
     meta: { library_name: "אוצר ספרים", default_loan_days: 14 },
     cursors: { cabinet: "", borrower: "", book: "", loan: "" },
     lastSyncAt: null,
+    lastFullReconcileAt: null,
+    reconcileVersion: 0,
   };
 }
 
@@ -107,6 +116,8 @@ export function loadMobileCache(): MobileLibraryCache {
       meta: parsed.meta || { library_name: "אוצר ספרים", default_loan_days: 14 },
       cursors: parsed.cursors || { cabinet: "", borrower: "", book: "", loan: "" },
       lastSyncAt: parsed.lastSyncAt || null,
+      lastFullReconcileAt: parsed.lastFullReconcileAt || null,
+      reconcileVersion: typeof parsed.reconcileVersion === "number" ? parsed.reconcileVersion : 0,
     };
   } catch {
     return defaultCache();
@@ -134,6 +145,8 @@ export async function loadMobileCacheAsync(): Promise<MobileLibraryCache | null>
       meta: fromIdb.meta || { library_name: "אוצר ספרים", default_loan_days: 14 },
       cursors: fromIdb.cursors || { cabinet: "", borrower: "", book: "", loan: "" },
       lastSyncAt: fromIdb.lastSyncAt || null,
+      lastFullReconcileAt: fromIdb.lastFullReconcileAt || null,
+      reconcileVersion: typeof fromIdb.reconcileVersion === "number" ? fromIdb.reconcileVersion : 0,
     };
   }
   // Migrate from legacy localStorage if exists
@@ -310,7 +323,7 @@ export class MobileOtzarClient {
 
   public async syncNow(): Promise<void> {
     if (!this.firestore) return;
-    await this.pullAllDeltas();
+    await this.pullAllDeltas({ fullReconcile: true });
   }
 
   private applyDoc(entity: "cabinet" | "borrower" | "book" | "loan", id: string, raw: Record<string, unknown>) {
@@ -391,7 +404,7 @@ export class MobileOtzarClient {
     }
   }
 
-  private async pullAllDeltas(): Promise<void> {
+  private async pullAllDeltas(options?: { fullReconcile?: boolean }): Promise<void> {
     if (!this.firestore) return;
     const fsClient = this.firestore;
 
@@ -415,6 +428,14 @@ export class MobileOtzarClient {
       }
     } catch {}
 
+    const lastReconcileMs = this.cache.lastFullReconcileAt ? Date.parse(this.cache.lastFullReconcileAt) : NaN;
+    const reconcileDue =
+      !this.cache.reconcileVersion ||
+      this.cache.reconcileVersion < 1 ||
+      !Number.isFinite(lastReconcileMs) ||
+      Date.now() - lastReconcileMs >= 12 * 60 * 60 * 1000;
+    const fullReconcile = Boolean(options?.fullReconcile || reconcileDue);
+
     const mapCols: Array<{ col: string; entity: "cabinet" | "borrower" | "book" | "loan" }> = [
       { col: "cabinets", entity: "cabinet" },
       { col: "borrowers", entity: "borrower" },
@@ -423,26 +444,59 @@ export class MobileOtzarClient {
     ];
 
     for (const { col, entity } of mapCols) {
-      let cursor = this.cache.cursors[entity] || "";
-      for (let page = 0; page < 25; page++) {
-        const q = cursor
-          ? query(collection(fsClient, col), where("updated_at", ">", cursor), orderBy("updated_at", "asc"), limit(200))
-          : query(collection(fsClient, col), orderBy("updated_at", "asc"), limit(200));
-        const snap = await getDocs(q);
+      const initialCursor = fullReconcile ? "" : (this.cache.cursors[entity] || "");
+      let maxCursor = this.cache.cursors[entity] || "";
+      let lastDoc: QueryDocumentSnapshot<DocumentData> | null = null;
+      const seenIds = fullReconcile ? new Set<string>() : null;
+      let hitPageCap = false;
+      for (let page = 0; page < 100; page++) {
+        const constraints: QueryConstraint[] = [];
+        if (initialCursor) {
+          constraints.push(where("updated_at", ">", initialCursor));
+        }
+        constraints.push(orderBy("updated_at", "asc"));
+        if (lastDoc) {
+          constraints.push(startAfter(lastDoc));
+        }
+        constraints.push(limit(200));
+        const q = query(collection(fsClient, col), ...constraints);
+        const snap: QuerySnapshot<DocumentData> = await getDocs(q);
         if (snap.empty) break;
         for (const d of snap.docs) {
           const data = d.data();
           const u = String(data.updated_at || "");
-          if (u && u > cursor) cursor = u;
+          if (u && u > maxCursor) maxCursor = u;
+          if (seenIds) seenIds.add(String(data.sync_id || d.id));
           this.applyDoc(entity, d.id, data);
         }
-        this.cache.cursors[entity] = cursor;
+        lastDoc = snap.docs[snap.docs.length - 1] ?? null;
         if (snap.size < 200) break;
+        if (page === 99) hitPageCap = true;
       }
+      if (seenIds && !hitPageCap && seenIds.size > 0) {
+        const map =
+          entity === "cabinet"
+            ? this.cache.cabinets
+            : entity === "borrower"
+            ? this.cache.borrowers
+            : entity === "book"
+            ? this.cache.books
+            : this.cache.loans;
+        for (const cachedKey of Object.keys(map)) {
+          if (!seenIds.has(cachedKey)) {
+            delete map[cachedKey];
+          }
+        }
+      }
+      this.cache.cursors[entity] = maxCursor;
     }
 
     const nowIso = new Date().toISOString();
     this.cache.lastSyncAt = nowIso;
+    if (fullReconcile) {
+      this.cache.reconcileVersion = 1;
+      this.cache.lastFullReconcileAt = nowIso;
+    }
     this.snapshot.lastSyncAt = nowIso;
     this.snapshot.error = null;
     saveMobileCache(this.cache);
@@ -473,6 +527,7 @@ export class MobileOtzarClient {
         }
         const changes = snap.docChanges().filter((c) => c.type === "added" || c.type === "modified");
         if (changes.length === 0) return;
+        const windowSaturated = snap.docs.length >= 100;
         let maxU = this.cache.cursors[entity] || "";
         for (const ch of changes) {
           const data = ch.doc.data();
@@ -480,12 +535,17 @@ export class MobileOtzarClient {
           if (u && u > maxU) maxU = u;
           this.applyDoc(entity, ch.doc.id, data);
         }
-        this.cache.cursors[entity] = maxU;
+        if (!windowSaturated) {
+          this.cache.cursors[entity] = maxU;
+        }
         const nowIso = new Date().toISOString();
         this.cache.lastSyncAt = nowIso;
         this.snapshot.lastSyncAt = nowIso;
         saveMobileCache(this.cache);
         this.onChange();
+        if (windowSaturated) {
+          void this.pullAllDeltas().catch(() => {});
+        }
       });
       this.unsubscribers.push(unsub);
     }

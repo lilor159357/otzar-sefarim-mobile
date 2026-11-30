@@ -31,6 +31,9 @@ import {
   joinCategoriesDisplay,
   resolveBookCategories,
   isMultiCategoryBook,
+  hasAuthorHonorificOrGenericPrefix,
+  hasAuthorHonorificSuffix,
+  pickPreferredUnifiedAuthorLabel,
   type BookDisplayLayoutConfig,
 } from "../../shared/torah/volumeAndCoverage.ts";
 
@@ -55,6 +58,9 @@ export {
   joinCategoriesDisplay,
   resolveBookCategories,
   isMultiCategoryBook,
+  hasAuthorHonorificOrGenericPrefix,
+  hasAuthorHonorificSuffix,
+  pickPreferredUnifiedAuthorLabel,
   type BookDisplayLayoutConfig,
 };
 

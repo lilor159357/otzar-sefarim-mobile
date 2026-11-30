@@ -10,6 +10,7 @@ import {
   compareCatalogBooksByVolumeDesc,
   resolveBookAuthors,
   normalizeAuthorFilterKey,
+  pickPreferredUnifiedAuthorLabel,
   joinAuthorsDisplay,
   isMultiAuthorBook,
   resolveBookTitles,
@@ -130,17 +131,11 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
         }
       }
     }
-    const opts = Array.from(groups.entries()).map(([key, g]) => {
-      let bestLabel = "";
-      let bestCount = -1;
-      for (const [label, cnt] of g.variants.entries()) {
-        if (cnt > bestCount || (cnt === bestCount && label.length < bestLabel.length)) {
-          bestLabel = label;
-          bestCount = cnt;
-        }
-      }
-      return { key, label: bestLabel, count: g.bookCount };
-    });
+    const opts = Array.from(groups.entries()).map(([key, g]) => ({
+      key,
+      label: pickPreferredUnifiedAuthorLabel(g.variants),
+      count: g.bookCount,
+    }));
     opts.sort((a, b) => a.label.localeCompare(b.label, "he"));
     return { opts, multiCount };
   }, [books]);

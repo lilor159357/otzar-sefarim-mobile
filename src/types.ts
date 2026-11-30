@@ -33,6 +33,8 @@ export interface CabinetDoc {
   width_cm?: number | null;
   depth_cm?: number | null;
   rotation: number;
+  lock_position?: number | boolean | null;
+  lock_dimensions?: number | boolean | null;
   updated_at: string;
   deleted_at: string | null;
 }

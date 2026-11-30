@@ -344,6 +344,8 @@ export class MobileOtzarClient {
         width_cm: raw.width_cm != null ? Number(raw.width_cm) : null,
         depth_cm: raw.depth_cm != null ? Number(raw.depth_cm) : null,
         rotation: Number(raw.rotation) || 0,
+        lock_position: raw.lock_position === true || raw.lock_position === "true" || Number(raw.lock_position) === 1 ? 1 : 0,
+        lock_dimensions: raw.lock_dimensions === true || raw.lock_dimensions === "true" || Number(raw.lock_dimensions) === 1 ? 1 : 0,
         updated_at: updatedAt,
         deleted_at: deletedAt,
       };

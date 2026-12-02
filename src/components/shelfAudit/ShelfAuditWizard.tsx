@@ -616,7 +616,10 @@ export const ShelfAuditWizard: React.FC<ShelfAuditWizardProps> = ({
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          <span className="rounded-lg bg-[var(--otzar-surface-alt)] px-2.5 py-1 text-xs font-bold tabular-nums text-[var(--otzar-accent)]">
+          <span
+            dir="ltr"
+            className="rounded-lg bg-[var(--otzar-surface-alt)] px-2.5 py-1 text-xs font-bold tabular-nums text-[var(--otzar-accent)]"
+          >
             {step} / 3
           </span>
           <button
@@ -769,7 +772,7 @@ export const ShelfAuditWizard: React.FC<ShelfAuditWizardProps> = ({
                   value={netWidthText}
                   onChange={(e) => setNetWidthText(e.target.value)}
                   placeholder="94.5"
-                  className="min-h-[54px] flex-1 rounded-2xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] px-4 text-center text-2xl font-extrabold tabular-nums text-[var(--otzar-text)] outline-none focus:border-[var(--otzar-accent)]"
+                  className="min-h-[54px] min-w-0 flex-1 rounded-2xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] px-3 sm:px-4 text-center text-xl sm:text-2xl font-extrabold tabular-nums text-[var(--otzar-text)] outline-none focus:border-[var(--otzar-accent)]"
                 />
                 <button
                   type="button"
@@ -777,13 +780,13 @@ export const ShelfAuditWizard: React.FC<ShelfAuditWizardProps> = ({
                     void handleVoiceForWidth();
                   }}
                   disabled={listeningTarget !== null}
-                  className={`flex min-h-[54px] items-center justify-center gap-2 rounded-2xl px-4 text-sm font-bold shadow-xs active:scale-95 ${
+                  className={`flex min-h-[54px] shrink-0 items-center justify-center gap-1.5 sm:gap-2 rounded-2xl px-3 sm:px-4 text-xs sm:text-sm font-bold shadow-xs whitespace-nowrap active:scale-95 ${
                     listeningTarget === "width"
                       ? "bg-rose-600 text-white animate-pulse"
                       : "bg-[var(--otzar-accent)] text-white"
                   }`}
                 >
-                  <Mic className="h-5 w-5" />
+                  <Mic className="h-4 w-4 sm:h-5 sm:w-5 shrink-0" />
                   <span>
                     {listeningTarget === "width"
                       ? t("mobile.shelfAuditVoiceListening")
@@ -1114,7 +1117,7 @@ export const ShelfAuditWizard: React.FC<ShelfAuditWizardProps> = ({
                         );
                       }}
                       placeholder="עובי במ״מ (למשל 28.5)"
-                      className="min-h-[46px] flex-1 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface)] px-3 text-center text-base font-bold tabular-nums outline-none focus:border-[var(--otzar-accent)]"
+                      className="min-h-[46px] min-w-0 flex-1 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface)] px-3 text-center text-sm sm:text-base font-bold tabular-nums outline-none focus:border-[var(--otzar-accent)]"
                     />
                     <button
                       type="button"
@@ -1123,11 +1126,11 @@ export const ShelfAuditWizard: React.FC<ShelfAuditWizardProps> = ({
                         void handleVoiceForCaliper(idx);
                       }}
                       aria-label="הקלט עובי קליבר בקול"
-                      className={`flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-bold text-white active:scale-95 ${
+                      className={`flex min-h-[46px] shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 sm:px-3.5 text-xs font-bold text-white whitespace-nowrap active:scale-95 ${
                         listeningTarget === idx ? "bg-rose-600 animate-pulse" : "bg-[var(--otzar-accent)]"
                       }`}
                     >
-                      <Mic className="h-4 w-4" />
+                      <Mic className="h-4 w-4 shrink-0" />
                       <span>דיבור</span>
                     </button>
                   </div>

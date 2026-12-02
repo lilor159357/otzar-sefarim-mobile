@@ -36,6 +36,7 @@ interface DraftAuditBookItem {
   book_sync_id: string | null;
   barcode: string;
   title: string;
+  sub_series: string;
   volume: string;
   publisher: string;
   author: string;
@@ -48,10 +49,17 @@ interface CaliperAnchorDraft {
   book_sync_id: string | null;
   barcode: string;
   title: string;
+  sub_series: string;
   volume: string;
   publisher: string;
   thicknessMmText: string;
 }
+
+const formatAuditVolumeLabel = (raw: string): string => {
+  const v = String(raw || "").trim();
+  if (!v) return "";
+  return /^(כרך|חלק|ספר|מסכת|שו\"ת|סימן)/.test(v) ? v : `כרך ${v}`;
+};
 
 interface ShelfAuditWizardProps {
   open: boolean;
@@ -202,6 +210,7 @@ export const ShelfAuditWizard: React.FC<ShelfAuditWizardProps> = ({
             book_sync_id: b.sync_id,
             barcode: String(b.barcode || ""),
             title: String(b.title || ""),
+            sub_series: String(b.sub_series || ""),
             volume: String(b.volume || ""),
             publisher: String(b.publisher || ""),
             author: String(b.author || ""),
@@ -260,7 +269,7 @@ export const ShelfAuditWizard: React.FC<ShelfAuditWizardProps> = ({
     const out: BookDoc[] = [];
     for (const b of activeBooks) {
       if (existingSyncIds.has(b.sync_id) || (b.barcode && existingBarcodes.has(b.barcode))) continue;
-      const hay = `${b.barcode} ${b.title} ${b.author} ${b.volume} ${b.set_name || ""}`.toLowerCase();
+      const hay = `${b.barcode} ${b.title} ${b.sub_series || ""} ${b.author} ${b.volume} ${b.set_name || ""}`.toLowerCase();
       if (hay.includes(q)) {
         out.push(b);
         if (out.length >= 20) break;
@@ -282,6 +291,7 @@ export const ShelfAuditWizard: React.FC<ShelfAuditWizardProps> = ({
           book_sync_id: book.sync_id,
           barcode: String(book.barcode || ""),
           title: String(book.title || ""),
+          sub_series: String(book.sub_series || ""),
           volume: String(book.volume || ""),
           publisher: String(book.publisher || ""),
           author: String(book.author || ""),
@@ -497,6 +507,7 @@ export const ShelfAuditWizard: React.FC<ShelfAuditWizardProps> = ({
             book_sync_id: book.book_sync_id,
             barcode: book.barcode,
             title: book.title,
+            sub_series: book.sub_series,
             volume: book.volume,
             publisher: book.publisher,
             thicknessMmText: "",
@@ -509,6 +520,7 @@ export const ShelfAuditWizard: React.FC<ShelfAuditWizardProps> = ({
           book_sync_id: book.book_sync_id,
           barcode: book.barcode,
           title: book.title,
+          sub_series: book.sub_series,
           volume: book.volume,
           publisher: book.publisher,
           thicknessMmText: "",
@@ -858,19 +870,37 @@ export const ShelfAuditWizard: React.FC<ShelfAuditWizardProps> = ({
                           key={b.sync_id}
                           type="button"
                           onClick={() => appendBookToShelfDraft(b)}
-                          className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-right active:bg-[var(--otzar-surface-alt)]"
+                          className="flex w-full items-start justify-between gap-2.5 px-3 py-2.5 text-right active:bg-[var(--otzar-surface-alt)]"
                         >
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-bold text-[var(--otzar-text)]">
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <p className="text-sm font-bold leading-snug text-[var(--otzar-text)] whitespace-normal break-words">
                               {b.title}
-                              {b.volume ? ` (${b.volume})` : ""}
                             </p>
-                            <p className="truncate text-[11px] text-[var(--otzar-text-muted)]">
-                              ברקוד {b.barcode}
-                              {b.cabinet_code ? ` · רשום כעת: ארון ${b.cabinet_code} מדף ${b.shelf_number || 1}` : ""}
-                            </p>
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--otzar-text-muted)]">
+                              {b.sub_series && (
+                                <span className="rounded-md border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface)] px-1.5 py-0.5 font-medium text-[var(--otzar-text)]">
+                                  {b.sub_series}
+                                </span>
+                              )}
+                              {b.volume && (
+                                <span className="rounded-md bg-[var(--otzar-accent-soft)] px-1.5 py-0.5 font-bold text-[var(--otzar-accent)]">
+                                  {formatAuditVolumeLabel(b.volume)}
+                                </span>
+                              )}
+                              <span>
+                                ברקוד{" "}
+                                <span dir="ltr" className="font-mono font-semibold text-[var(--otzar-text)]">
+                                  {b.barcode}
+                                </span>
+                              </span>
+                              {b.cabinet_code && (
+                                <span>
+                                  · רשום כעת: ארון {b.cabinet_code} מדף {b.shelf_number || 1}
+                                </span>
+                              )}
+                            </div>
                           </div>
-                          <span className="shrink-0 rounded-lg bg-[var(--otzar-accent)] px-2.5 py-1 text-xs font-bold text-white">
+                          <span className="mt-0.5 shrink-0 rounded-lg bg-[var(--otzar-accent)] px-2.5 py-1 text-xs font-bold text-white">
                             הוסף
                           </span>
                         </button>
@@ -904,35 +934,50 @@ export const ShelfAuditWizard: React.FC<ShelfAuditWizardProps> = ({
                   return (
                     <div
                       key={item.book_sync_id || item.barcode}
-                      className="flex items-center justify-between gap-2.5 rounded-2xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface)] p-3"
+                      className="space-y-2 rounded-2xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface)] p-3"
                     >
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-bold text-[var(--otzar-text)]">
-                          {item.title}
-                          {item.volume ? ` · ${item.volume}` : ""}
-                        </p>
-                        <p className="truncate text-[11px] text-[var(--otzar-text-muted)]">
-                          {item.barcode}
-                          {item.publisher ? ` · ${item.publisher}` : ""}
-                          {item.original_status === "loaned" ? " · מושאל במערכת" : ""}
-                          {item.added_from_mobile ? " · נוסף בסריקה" : ""}
-                        </p>
+                      <p className="text-sm font-bold leading-snug text-[var(--otzar-text)] whitespace-normal break-words">
+                        {item.title}
+                      </p>
+                      <div className="flex items-end justify-between gap-2.5">
+                        <div className="min-w-0 flex-1 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--otzar-text-muted)]">
+                          {item.sub_series && (
+                            <span className="rounded-md border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] px-1.5 py-0.5 font-medium text-[var(--otzar-text)]">
+                              {item.sub_series}
+                            </span>
+                          )}
+                          {item.volume && (
+                            <span className="rounded-md bg-[var(--otzar-accent-soft)] px-1.5 py-0.5 font-bold text-[var(--otzar-accent)]">
+                              {formatAuditVolumeLabel(item.volume)}
+                            </span>
+                          )}
+                          <span dir="ltr" className="rounded-md bg-[var(--otzar-bg)] px-1.5 py-0.5 font-mono font-semibold text-[var(--otzar-text)]">
+                            {item.barcode}
+                          </span>
+                          {item.publisher && <span>· {item.publisher}</span>}
+                          {item.original_status === "loaned" && (
+                            <span className="font-semibold text-amber-700 dark:text-amber-300">· מושאל במערכת</span>
+                          )}
+                          {item.added_from_mobile && (
+                            <span className="font-semibold text-[var(--otzar-accent)]">· נוסף בסריקה</span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDraftItems((prev) =>
+                              prev.map((x) =>
+                                x.book_sync_id === item.book_sync_id && x.barcode === item.barcode
+                                  ? { ...x, status_choice: cycleAuditChoice(x.status_choice) }
+                                  : x
+                              )
+                            );
+                          }}
+                          className={`min-h-[40px] min-w-[88px] shrink-0 rounded-xl border px-3 text-xs font-extrabold transition-transform active:scale-95 ${pillCls}`}
+                        >
+                          {statusLabel}
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDraftItems((prev) =>
-                            prev.map((x) =>
-                              x.book_sync_id === item.book_sync_id && x.barcode === item.barcode
-                                ? { ...x, status_choice: cycleAuditChoice(x.status_choice) }
-                                : x
-                            )
-                          );
-                        }}
-                        className={`min-h-[44px] min-w-[92px] shrink-0 rounded-xl border px-3 text-xs font-extrabold transition-transform active:scale-95 ${pillCls}`}
-                      >
-                        {statusLabel}
-                      </button>
                     </div>
                   );
                 })}
@@ -1047,7 +1092,7 @@ export const ShelfAuditWizard: React.FC<ShelfAuditWizardProps> = ({
               </div>
 
               {standingCandidates.length > 0 && (
-                <div className="max-h-36 overflow-y-auto divide-y divide-[var(--otzar-border-muted)] rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]">
+                <div className="max-h-56 overflow-y-auto divide-y divide-[var(--otzar-border-muted)] rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]">
                   {standingCandidates.map((bk) => {
                     const selected = caliperAnchors.some(
                       (a) => a.barcode === bk.barcode && a.book_sync_id === bk.book_sync_id
@@ -1063,16 +1108,32 @@ export const ShelfAuditWizard: React.FC<ShelfAuditWizardProps> = ({
                         key={bk.book_sync_id || bk.barcode}
                         type="button"
                         onClick={() => toggleCaliperAnchorBook(bk)}
-                        className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-right text-xs ${
-                          selected ? "bg-[var(--otzar-accent-soft)] font-bold" : ""
+                        className={`flex w-full items-start justify-between gap-2.5 px-3 py-2.5 text-right text-xs ${
+                          selected ? "bg-[var(--otzar-accent-soft)]" : ""
                         }`}
                       >
-                        <span className="truncate">
-                          {bk.title}
-                          {bk.volume ? ` (${bk.volume})` : ""}
-                          {copyCount > 1 ? ` · ${copyCount} עותקים זהים` : ""}
-                        </span>
-                        <span className="shrink-0 font-bold text-[var(--otzar-accent)]">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="font-bold leading-snug text-[var(--otzar-text)] whitespace-normal break-words">
+                            {bk.title}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--otzar-text-muted)]">
+                            {bk.sub_series && (
+                              <span className="rounded-md border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface)] px-1.5 py-0.5 font-medium text-[var(--otzar-text)]">
+                                {bk.sub_series}
+                              </span>
+                            )}
+                            {bk.volume && (
+                              <span className="rounded-md bg-[var(--otzar-accent-soft)] px-1.5 py-0.5 font-bold text-[var(--otzar-accent)]">
+                                {formatAuditVolumeLabel(bk.volume)}
+                              </span>
+                            )}
+                            <span dir="ltr" className="font-mono font-semibold text-[var(--otzar-text)]">
+                              {bk.barcode}
+                            </span>
+                            {copyCount > 1 && <span>· {copyCount} עותקים זהים</span>}
+                          </div>
+                        </div>
+                        <span className="shrink-0 pt-0.5 font-bold text-[var(--otzar-accent)]">
                           {selected ? "נבחר ✓" : "בחר לעוגן"}
                         </span>
                       </button>
@@ -1086,17 +1147,33 @@ export const ShelfAuditWizard: React.FC<ShelfAuditWizardProps> = ({
                   key={`${anchor.barcode}-${idx}`}
                   className="space-y-1.5 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] p-3"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-xs font-bold text-[var(--otzar-text)]">
-                      {anchor.title}
-                      {anchor.volume ? ` · ${anchor.volume}` : ""}
-                    </span>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="text-xs font-bold leading-snug text-[var(--otzar-text)] whitespace-normal break-words">
+                        {anchor.title}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--otzar-text-muted)]">
+                        {anchor.sub_series && (
+                          <span className="rounded-md border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface)] px-1.5 py-0.5 font-medium text-[var(--otzar-text)]">
+                            {anchor.sub_series}
+                          </span>
+                        )}
+                        {anchor.volume && (
+                          <span className="rounded-md bg-[var(--otzar-accent-soft)] px-1.5 py-0.5 font-bold text-[var(--otzar-accent)]">
+                            {formatAuditVolumeLabel(anchor.volume)}
+                          </span>
+                        )}
+                        <span dir="ltr" className="font-mono font-semibold text-[var(--otzar-text)]">
+                          {anchor.barcode}
+                        </span>
+                      </div>
+                    </div>
                     <button
                       type="button"
                       onClick={() =>
                         setCaliperAnchors((prev) => prev.filter((_, i) => i !== idx))
                       }
-                      className="text-xs font-semibold text-rose-600"
+                      className="shrink-0 text-xs font-semibold text-rose-600"
                     >
                       הסר
                     </button>

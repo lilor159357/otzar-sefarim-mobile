@@ -17,6 +17,7 @@ import {
   Share2,
   ShieldCheck,
   QrCode,
+  Ruler,
 } from "lucide-react";
 import type { MobileConnectionConfig, SyncSnapshot } from "../types.ts";
 import {
@@ -59,6 +60,7 @@ interface ConnectionTabProps {
   onFullResync: () => Promise<void>;
   onClearCacheAndDisconnect: () => Promise<void>;
   onChangeTheme: (preset: "default" | "classic-blue" | "forest-green", mode: "light" | "dark") => void;
+  onOpenShelfAudit?: () => void;
 }
 
 export const ConnectionTab: React.FC<ConnectionTabProps> = ({
@@ -85,6 +87,7 @@ export const ConnectionTab: React.FC<ConnectionTabProps> = ({
   onFullResync,
   onClearCacheAndDisconnect,
   onChangeTheme,
+  onOpenShelfAudit,
 }) => {
   const { t } = useStrings();
   const [bundleText, setBundleText] = useState("");
@@ -585,6 +588,25 @@ export const ConnectionTab: React.FC<ConnectionTabProps> = ({
               </button>
             </div>
 
+            {onOpenShelfAudit && (
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={onOpenShelfAudit}
+                  className="flex min-h-[46px] w-full items-center justify-between gap-2 rounded-xl border border-[var(--otzar-accent)]/50 bg-[var(--otzar-accent-soft)] px-3.5 text-right active:scale-[0.98]"
+                >
+                  <div className="min-w-0">
+                    <span className="block text-sm font-bold text-[var(--otzar-accent)]">
+                      {t("mobile.shelfAuditEntryButton")}
+                    </span>
+                    <span className="block truncate text-[11px] text-[var(--otzar-text-muted)]">
+                      {t("mobile.shelfAuditEntrySubtitle")}
+                    </span>
+                  </div>
+                  <Ruler className="h-5 w-5 shrink-0 text-[var(--otzar-accent)]" />
+                </button>
+              </div>
+            )}
             {config && (
               <div className="pt-1">
                 {!confirmClear ? (

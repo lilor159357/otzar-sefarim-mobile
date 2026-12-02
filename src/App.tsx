@@ -28,6 +28,7 @@ import { CirculationTab } from "./components/CirculationTab.tsx";
 import { AiRelayTab } from "./components/AiRelayTab.tsx";
 import { ConnectionTab } from "./components/ConnectionTab.tsx";
 import { BugReportModal } from "./components/BugReportModal.tsx";
+import { ShelfAuditWizard } from "./components/shelfAudit/ShelfAuditWizard.tsx";
 import { useStrings } from "./lib/stringsContext.tsx";
 
 const THEME_STORAGE_KEY = "otzar_mobile_theme_v1";
@@ -77,6 +78,7 @@ export function App() {
   const [updateStatusMsg, setUpdateStatusMsg] = useState<string | null>(null);
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [bugModalOpen, setBugModalOpen] = useState(false);
+  const [shelfAuditOpen, setShelfAuditOpen] = useState(false);
   const [, setTick] = useState(0);
 
   const clientRef = useRef<MobileOtzarClient | null>(null);
@@ -424,6 +426,7 @@ export function App() {
             books={data.books}
             connected={sync.connected}
             onSendRelay={(params) => client.sendRelayPhotos(params)}
+            onOpenShelfAudit={() => setShelfAuditOpen(true)}
           />
         )}
 
@@ -460,10 +463,20 @@ export function App() {
               setThemePreset(preset);
               setThemeMode(mode);
             }}
+            onOpenShelfAudit={() => setShelfAuditOpen(true)}
           />
         )}
       </main>
 
+      <ShelfAuditWizard
+        open={shelfAuditOpen}
+        cabinets={data.cabinets}
+        books={data.books}
+        meta={data.meta}
+        connected={sync.connected}
+        onClose={() => setShelfAuditOpen(false)}
+        onSendAudit={(params) => client.sendShelfAuditRelay(params)}
+      />
       <BugReportModal
         open={bugModalOpen}
         onClose={() => setBugModalOpen(false)}

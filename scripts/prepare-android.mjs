@@ -17,6 +17,7 @@ if (fs.existsSync(manifestPath)) {
   const perms = [
     "android.permission.INTERNET",
     "android.permission.CAMERA",
+    "android.permission.RECORD_AUDIO",
     "android.permission.ACCESS_NETWORK_STATE",
     "android.permission.REQUEST_INSTALL_PACKAGES",
   ];
@@ -32,6 +33,21 @@ if (fs.existsSync(manifestPath)) {
     xml = xml.replace(
       "<application",
       `    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />\n\n    <application`
+    );
+  }
+  if (!xml.includes("android.speech.RecognitionService")) {
+    xml = xml.replace(
+      "<application",
+      `    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
+    </queries>
+
+    <application`
     );
   }
   if (!xml.includes("android:networkSecurityConfig")) {

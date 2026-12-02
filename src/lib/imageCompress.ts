@@ -8,7 +8,8 @@ export interface CompressedCapture {
 export async function compressImageDataUrl(
   dataUrlOrBlobUrl: string,
   maxBytesB64 = 500000,
-  rotation = 0
+  rotation = 0,
+  options?: { highResHorizontal?: boolean }
 ): Promise<CompressedCapture> {
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
     const el = new Image();
@@ -17,15 +18,25 @@ export async function compressImageDataUrl(
     el.src = dataUrlOrBlobUrl;
   });
 
-  const steps = [
-    { maxDim: 1400, quality: 0.78 },
-    { maxDim: 1200, quality: 0.66 },
-    { maxDim: 1000, quality: 0.54 },
-    { maxDim: 820, quality: 0.44 },
-    { maxDim: 700, quality: 0.38 },
-    { maxDim: 580, quality: 0.32 },
-    { maxDim: 480, quality: 0.28 },
-  ];
+  const steps = options?.highResHorizontal
+    ? [
+        { maxDim: 2200, quality: 0.86 },
+        { maxDim: 1920, quality: 0.80 },
+        { maxDim: 1680, quality: 0.72 },
+        { maxDim: 1440, quality: 0.64 },
+        { maxDim: 1200, quality: 0.56 },
+        { maxDim: 960, quality: 0.46 },
+        { maxDim: 760, quality: 0.38 },
+      ]
+    : [
+        { maxDim: 1400, quality: 0.78 },
+        { maxDim: 1200, quality: 0.66 },
+        { maxDim: 1000, quality: 0.54 },
+        { maxDim: 820, quality: 0.44 },
+        { maxDim: 700, quality: 0.38 },
+        { maxDim: 580, quality: 0.32 },
+        { maxDim: 480, quality: 0.28 },
+      ];
 
   const normRot = ((Math.round(rotation / 90) * 90) % 360 + 360) % 360;
   const isRotated90or270 = normRot === 90 || normRot === 270;

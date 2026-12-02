@@ -343,6 +343,11 @@ export class MobileOtzarClient {
         height: Number(raw.height) || 64,
         width_cm: raw.width_cm != null ? Number(raw.width_cm) : null,
         depth_cm: raw.depth_cm != null ? Number(raw.depth_cm) : null,
+        height_cm: raw.height_cm != null ? Number(raw.height_cm) : null,
+        wall_thickness_cm: raw.wall_thickness_cm != null ? Number(raw.wall_thickness_cm) : null,
+        shelf_thickness_cm: raw.shelf_thickness_cm != null ? Number(raw.shelf_thickness_cm) : null,
+        internal_dividers: raw.internal_dividers != null ? Number(raw.internal_dividers) : 0,
+        shelf_widths_json: raw.shelf_widths_json ? String(raw.shelf_widths_json) : "{}",
         rotation: Number(raw.rotation) || 0,
         lock_position: raw.lock_position === true || raw.lock_position === "true" || Number(raw.lock_position) === 1 ? 1 : 0,
         lock_dimensions: raw.lock_dimensions === true || raw.lock_dimensions === "true" || Number(raw.lock_dimensions) === 1 ? 1 : 0,
@@ -381,6 +386,8 @@ export class MobileOtzarClient {
         categories_json: raw.categories_json ? String(raw.categories_json) : Array.isArray(raw.categories) ? JSON.stringify(raw.categories) : undefined,
         format_size: raw.format_size ? String(raw.format_size) : undefined,
         thickness_mm: raw.thickness_mm != null ? Number(raw.thickness_mm) : null,
+        thickness_source: raw.thickness_source ? String(raw.thickness_source) : "",
+        placement_orientation: raw.placement_orientation === "lying_top" ? "lying_top" : "standing",
         tags,
         cabinet_sync_id: raw.cabinet_sync_id ? String(raw.cabinet_sync_id) : null,
         cabinet_code: raw.cabinet_code ? String(raw.cabinet_code) : null,
@@ -419,6 +426,9 @@ export class MobileOtzarClient {
           default_loan_days: Number(m.default_loan_days) || 14,
           map_entrance: m.map_entrance || this.cache.meta.map_entrance,
           room_dimensions: m.room_dimensions || this.cache.meta.room_dimensions,
+          default_wall_thickness_cm: m.default_wall_thickness_cm != null ? Number(m.default_wall_thickness_cm) : this.cache.meta.default_wall_thickness_cm,
+          default_shelf_thickness_cm: m.default_shelf_thickness_cm != null ? Number(m.default_shelf_thickness_cm) : this.cache.meta.default_shelf_thickness_cm,
+          default_cabinet_height_cm: m.default_cabinet_height_cm != null ? Number(m.default_cabinet_height_cm) : this.cache.meta.default_cabinet_height_cm,
           volume_notation_rules: Array.isArray(m.volume_notation_rules)
             ? m.volume_notation_rules
             : this.cache.meta.volume_notation_rules,
@@ -568,6 +578,9 @@ export class MobileOtzarClient {
           default_loan_days: Number(m.default_loan_days) || 14,
           map_entrance: m.map_entrance || this.cache.meta.map_entrance,
           room_dimensions: m.room_dimensions || this.cache.meta.room_dimensions,
+          default_wall_thickness_cm: m.default_wall_thickness_cm != null ? Number(m.default_wall_thickness_cm) : this.cache.meta.default_wall_thickness_cm,
+          default_shelf_thickness_cm: m.default_shelf_thickness_cm != null ? Number(m.default_shelf_thickness_cm) : this.cache.meta.default_shelf_thickness_cm,
+          default_cabinet_height_cm: m.default_cabinet_height_cm != null ? Number(m.default_cabinet_height_cm) : this.cache.meta.default_cabinet_height_cm,
           volume_notation_rules: Array.isArray(m.volume_notation_rules)
             ? m.volume_notation_rules
             : this.cache.meta.volume_notation_rules,
@@ -733,6 +746,65 @@ export class MobileOtzarClient {
     }
 
     return groupId;
+  }
+
+  public async sendShelfAuditRelay(params: {
+    imageBase64: string;
+    cabinetSyncId: string | null;
+    cabinetCode: string;
+    shelfNumber: number;
+    reportedWidthCm: number;
+    imageRotation: number;
+    items: Array<{
+      book_sync_id: string | null;
+      barcode: string;
+      title: string;
+      volume?: string;
+      publisher?: string;
+      status_choice: "standing" | "lying_top" | "missing";
+      added_from_mobile?: boolean;
+    }>;
+    caliperAnchors: Array<{
+      book_sync_id: string | null;
+      barcode: string;
+      title: string;
+      thickness_mm: number;
+    }>;
+  }): Promise<string> {
+    if (!this.firestore) {
+      throw new Error("לא מחובר לענן Firebase כרגע. בדוק חיבור לאינטרנט והגדרות.");
+    }
+    const cleanB64 = String(params.imageBase64 || "").trim();
+    if (!cleanB64) {
+      throw new Error("נדרשת תמונה חזיתית של המדף לשליחה.");
+    }
+    if (cleanB64.length > 880000) {
+      throw new Error("התמונה גדולה ממגבלת השליחה בענן; נסה לצלם שוב.");
+    }
+    const nowIso = new Date().toISOString();
+    const relayId = `mobaudit-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const auditPayload = {
+      cabinet_sync_id: params.cabinetSyncId,
+      cabinet_code: params.cabinetCode,
+      shelf_number: Math.max(1, Math.round(params.shelfNumber || 1)),
+      reported_width_cm: Math.round((Number(params.reportedWidthCm) || 0) * 10) / 10,
+      image_rotation: ((Math.round((params.imageRotation || 0) / 90) * 90) % 360 + 360) % 360,
+      items: params.items || [],
+      caliper_anchors: params.caliperAnchors || [],
+    };
+    await setDoc(doc(this.firestore, "ai_relay_queue", relayId), {
+      relay_id: relayId,
+      relay_type: "shelf_audit",
+      image_base64: cleanB64,
+      mime_type: "image/jpeg",
+      default_cabinet_sync_id: params.cabinetSyncId,
+      default_cabinet_code: params.cabinetCode,
+      default_shelf_number: Math.max(1, Math.round(params.shelfNumber || 1)),
+      shelf_audit_json: JSON.stringify(auditPayload),
+      created_at: nowIso,
+      device_id: this.deviceId,
+    });
+    return relayId;
   }
 
   public async submitBugReport(params: {

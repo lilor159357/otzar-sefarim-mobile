@@ -32,6 +32,11 @@ export interface CabinetDoc {
   height: number;
   width_cm?: number | null;
   depth_cm?: number | null;
+  height_cm?: number | null;
+  wall_thickness_cm?: number | null;
+  shelf_thickness_cm?: number | null;
+  internal_dividers?: number | null;
+  shelf_widths_json?: string | null;
   rotation: number;
   lock_position?: number | boolean | null;
   lock_dimensions?: number | boolean | null;
@@ -61,6 +66,8 @@ export interface BookDoc {
   categories?: string[];
   format_size?: string;
   thickness_mm?: number | null;
+  thickness_source?: "" | "manual" | "photo" | "bulk" | string;
+  placement_orientation?: "standing" | "lying_top" | string;
   tags: string[];
   cabinet_sync_id: string | null;
   cabinet_code: string | null;
@@ -99,6 +106,9 @@ export interface LibraryMetaDoc {
   default_loan_days: number;
   map_entrance?: MapEntrance;
   room_dimensions?: RoomDimensions;
+  default_wall_thickness_cm?: number | null;
+  default_shelf_thickness_cm?: number | null;
+  default_cabinet_height_cm?: number | null;
   volume_notation_rules?: VolumeNotationRule[];
   book_display_layout?: BookDisplayLayoutConfig;
   updated_at?: string;

@@ -30,6 +30,11 @@ import { ConnectionTab } from "./components/ConnectionTab.tsx";
 import { BugReportModal } from "./components/BugReportModal.tsx";
 import { ShelfAuditWizard } from "./components/shelfAudit/ShelfAuditWizard.tsx";
 import { useStrings } from "./lib/stringsContext.tsx";
+import {
+  BACK_PRIORITY,
+  useAndroidBackLayer,
+  useAndroidHardwareBackHost,
+} from "./lib/androidBackButton.ts";
 
 const THEME_STORAGE_KEY = "otzar_mobile_theme_v1";
 
@@ -86,11 +91,43 @@ export function App() {
     clientRef.current = new MobileOtzarClient(() => setTick((t) => t + 1));
   }
   const client = clientRef.current;
-  const { applyRemoteOverrides } = useStrings();
+  const { t, applyRemoteOverrides } = useStrings();
 
   useEffect(() => {
     client.setOnStringsChange(applyRemoteOverrides);
   }, [client, applyRemoteOverrides]);
+
+  const [exitHintVisible, setExitHintVisible] = useState(false);
+  const exitHintTimerRef = useRef<number | null>(null);
+
+  const triggerExitToast = useCallback(() => {
+    setExitHintVisible(true);
+    if (exitHintTimerRef.current !== null) {
+      window.clearTimeout(exitHintTimerRef.current);
+    }
+    exitHintTimerRef.current = window.setTimeout(() => {
+      setExitHintVisible(false);
+      exitHintTimerRef.current = null;
+    }, 2000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (exitHintTimerRef.current !== null) {
+        window.clearTimeout(exitHintTimerRef.current);
+      }
+    };
+  }, []);
+
+  useAndroidBackLayer(activeTab !== "search", BACK_PRIORITY.SECONDARY_TAB, () => {
+    setActiveTab("search");
+    return true;
+  });
+
+  useAndroidHardwareBackHost({
+    onShowExitHint: triggerExitToast,
+    doublePressWindowMs: 2000,
+  });
 
   useEffect(() => {
     const html = document.documentElement;
@@ -486,6 +523,17 @@ export function App() {
         connected={sync.connected}
         onSubmitReport={(params) => client.submitBugReport(params)}
       />
+      {exitHintVisible && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed inset-x-0 bottom-20 z-50 flex justify-center px-4"
+        >
+          <div className="rounded-xl bg-slate-900/92 px-4 py-2 text-xs font-bold text-white shadow-lg dark:bg-slate-100/95 dark:text-slate-900">
+            {t("mobile.backPressAgainToExit")}
+          </div>
+        </div>
+      )}
       <BottomNav
         activeTab={activeTab}
         onSelect={setActiveTab}

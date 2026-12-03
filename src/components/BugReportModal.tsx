@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Bug, X, Send, AlertTriangle, CheckCircle2 } from "lucide-react";
+import { BACK_PRIORITY, useAndroidBackLayer } from "../lib/androidBackButton.ts";
 
 interface BugReportModalProps {
   open: boolean;
@@ -30,6 +31,11 @@ export const BugReportModal: React.FC<BugReportModalProps> = ({
   const [description, setDescription] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [status, setStatus] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+
+  useAndroidBackLayer(open, BACK_PRIORITY.DIALOG_OR_MODAL, () => {
+    if (!submitting) onClose();
+    return true;
+  });
 
   if (!open) return null;
 

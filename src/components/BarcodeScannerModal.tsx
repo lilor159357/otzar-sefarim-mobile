@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { BrowserMultiFormatReader, type IScannerControls } from "@zxing/browser";
 import { BarcodeFormat, DecodeHintType } from "@zxing/library";
 import { X, ScanLine, Keyboard } from "lucide-react";
+import { BACK_PRIORITY, useAndroidBackLayer } from "../lib/androidBackButton.ts";
 
 interface BarcodeScannerModalProps {
   open: boolean;
@@ -31,6 +32,11 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
   const handledRef = useRef(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [manualCode, setManualCode] = useState("");
+
+  useAndroidBackLayer(open, BACK_PRIORITY.SCANNER_MODAL, () => {
+    onClose();
+    return true;
+  });
 
   useEffect(() => {
     if (!open) {

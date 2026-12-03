@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { BACK_PRIORITY, useAndroidBackLayer } from "../lib/androidBackButton.ts";
 import { Search, ScanLine, Map as MapIcon, X, BookOpen, ArrowLeftRight, MapPin, Layers, ChevronDown, ChevronUp, ArrowUpDown } from "lucide-react";
 import type { BookDoc, BorrowerDoc, CabinetDoc, LibraryMetaDoc, LoanDoc } from "../types.ts";
 import {
@@ -73,6 +74,11 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
   const [showMap, setShowMap] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [selectedBook, setSelectedBook] = useState<BookDoc | null>(null);
+
+  useAndroidBackLayer(selectedBook !== null, BACK_PRIORITY.DIALOG_OR_MODAL, () => {
+    setSelectedBook(null);
+    return true;
+  });
   const [sheetShowMap, setSheetShowMap] = useState(true);
   const [expandedVolGroup, setExpandedVolGroup] = useState<string | null>(null);
   const ALLOWED_MOBILE_SORTS = [

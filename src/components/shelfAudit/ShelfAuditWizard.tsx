@@ -27,23 +27,23 @@ import {
 } from "../../../shared/torah/cabinetCapacity.ts";
 import { compressImageDataUrl, type CompressedCapture } from "../../lib/imageCompress.ts";
 import { listenHebrewNumberOnce } from "../../lib/speechRecognition.ts";
+import {
+  appendPresentBookToAudit,
+  applyItemVerificationChange,
+  markAllUnverifiedItems,
+  serializeStep2ItemsForRelay,
+  type AuditStatusChoice,
+  type Step2VerificationStatus,
+} from "../../../shared/torah/shelfAuditOrder.ts";
+import { BACK_PRIORITY, useAndroidBackLayer } from "../../lib/androidBackButton.ts";
 import { useStrings } from "../../lib/stringsContext.tsx";
 import { BarcodeScannerModal } from "../BarcodeScannerModal.tsx";
+import {
+  ShelfAuditStep2Checklist,
+  type Step2ChecklistBookItem,
+} from "./ShelfAuditStep2Checklist.tsx";
 
-export type AuditStatusChoice = "standing" | "lying_top" | "missing";
-
-interface DraftAuditBookItem {
-  book_sync_id: string | null;
-  barcode: string;
-  title: string;
-  sub_series: string;
-  volume: string;
-  publisher: string;
-  author: string;
-  original_status: string;
-  status_choice: AuditStatusChoice;
-  added_from_mobile: boolean;
-}
+export type { AuditStatusChoice };
 
 interface CaliperAnchorDraft {
   book_sync_id: string | null;
@@ -82,6 +82,7 @@ interface ShelfAuditWizardProps {
       volume?: string;
       publisher?: string;
       status_choice: AuditStatusChoice;
+      seen_order?: number | null;
       added_from_mobile?: boolean;
     }>;
     caliperAnchors: Array<{
@@ -108,11 +109,6 @@ function sortCabinetsNaturally(list: CabinetDoc[]): CabinetDoc[] {
     .sort((a, b) => String(a.code || "").localeCompare(String(b.code || ""), "he", { numeric: true }));
 }
 
-function cycleAuditChoice(current: AuditStatusChoice): AuditStatusChoice {
-  if (current === "standing") return "lying_top";
-  if (current === "lying_top") return "missing";
-  return "standing";
-}
 
 export const ShelfAuditWizard: React.FC<ShelfAuditWizardProps> = ({
   open,
@@ -138,10 +134,14 @@ export const ShelfAuditWizard: React.FC<ShelfAuditWizardProps> = ({
   const widthInputRef = useRef<HTMLInputElement | null>(null);
   const caliperInputRefs = useRef<Record<number, HTMLInputElement | null>>({});
 
-  const [draftItems, setDraftItems] = useState<DraftAuditBookItem[]>([]);
+  const [draftItems, setDraftItems] = useState<Step2ChecklistBookItem[]>([]);
   const [addDrawerOpen, setAddDrawerOpen] = useState(false);
   const [addSearchQuery, setAddSearchQuery] = useState("");
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [remainingPromptOpen, setRemainingPromptOpen] = useState(false);
+  const [sessionNonce, setSessionNonce] = useState(0);
+  const wasOpenRef = useRef(false);
+  const hydratedSessionKeyRef = useRef<string | null>(null);
 
   const [photoCapture, setPhotoCapture] = useState<CompressedCapture | null>(null);
   const [photoRotation, setPhotoRotation] = useState<number>(0);
@@ -175,76 +175,111 @@ export const ShelfAuditWizard: React.FC<ShelfAuditWizardProps> = ({
     [meta]
   );
 
-  const hydrateShelfContext = useCallback(
-    (cab: CabinetDoc | null, shelfNum: number) => {
-      if (!cab) {
-        setNetWidthText("");
-        setIsMeasuredWidth(false);
-        setDraftItems([]);
-        return;
-      }
+  const latestCatalogRef = useRef({ activeBooks, capacityMeta });
+  latestCatalogRef.current = { activeBooks, capacityMeta };
 
-      const eff = getEffectiveShelfWidthCm(cab, shelfNum, capacityMeta);
-      setNetWidthText(eff.widthCm > 0 ? String(eff.widthCm) : "");
-      setIsMeasuredWidth(eff.isMeasured);
-
-      const onShelf = activeBooks
-        .filter((b) => b.cabinet_sync_id === cab.sync_id && Number(b.shelf_number) === shelfNum)
-        .sort((a, b) => {
-          const sa = String(a.set_name || a.title || "");
-          const sb = String(b.set_name || b.title || "");
-          const c = sa.localeCompare(sb, "he");
-          if (c !== 0) return c;
-          return (Number(a.set_global_number) || 0) - (Number(b.set_global_number) || 0);
-        });
-
-      setDraftItems(
-        onShelf.map((b) => {
-          let initialChoice: AuditStatusChoice = "standing";
-          if (b.status === "loaned" || b.status === "lost") {
-            initialChoice = "missing";
-          } else if (b.placement_orientation === "lying_top") {
-            initialChoice = "lying_top";
-          }
-          return {
-            book_sync_id: b.sync_id,
-            barcode: String(b.barcode || ""),
-            title: String(b.title || ""),
-            sub_series: String(b.sub_series || ""),
-            volume: String(b.volume || ""),
-            publisher: String(b.publisher || ""),
-            author: String(b.author || ""),
-            original_status: String(b.status || "available"),
-            status_choice: initialChoice,
-            added_from_mobile: false,
-          };
-        })
-      );
-      setCaliperAnchors([]);
+  // Start a clean session ONLY on open transition (never on 3 -> 2 navigation or background sync)
+  useEffect(() => {
+    if (open && !wasOpenRef.current) {
+      wasOpenRef.current = true;
+      hydratedSessionKeyRef.current = null;
+      setStep(1);
+      setFeedback(null);
       setVoiceBanner(null);
-    },
-    [activeBooks, capacityMeta]
+      setRemainingPromptOpen(false);
+      setAddDrawerOpen(false);
+      setScannerOpen(false);
+      setSessionNonce((n) => n + 1);
+    } else if (!open && wasOpenRef.current) {
+      wasOpenRef.current = false;
+      hydratedSessionKeyRef.current = null;
+      setRemainingPromptOpen(false);
+    }
+  }, [open]);
+
+  // Initialize neutral ("unverified") state ONLY for a new session or cabinet/shelf change
+  useEffect(() => {
+    if (!open || sessionNonce === 0) return;
+    if (!selectedCabinet) {
+      setNetWidthText("");
+      setIsMeasuredWidth(false);
+      setDraftItems([]);
+      return;
+    }
+
+    const sessionKey = `${sessionNonce}:${selectedCabinet.sync_id}:${shelfNumber}`;
+    if (hydratedSessionKeyRef.current === sessionKey) {
+      return;
+    }
+    hydratedSessionKeyRef.current = sessionKey;
+
+    const { activeBooks: latestBooks, capacityMeta: latestCap } = latestCatalogRef.current;
+    const eff = getEffectiveShelfWidthCm(selectedCabinet, shelfNumber, latestCap);
+    setNetWidthText(eff.widthCm > 0 ? String(eff.widthCm) : "");
+    setIsMeasuredWidth(eff.isMeasured);
+
+    const onShelf = latestBooks
+      .filter((b) => b.cabinet_sync_id === selectedCabinet.sync_id && Number(b.shelf_number) === shelfNumber)
+      .sort((a, b) => {
+        const sa = String(a.set_name || a.title || "");
+        const sb = String(b.set_name || b.title || "");
+        const c = sa.localeCompare(sb, "he");
+        if (c !== 0) return c;
+        return (Number(a.set_global_number) || 0) - (Number(b.set_global_number) || 0);
+      });
+
+    setDraftItems(
+      onShelf.map((b) => ({
+        book_sync_id: b.sync_id,
+        barcode: String(b.barcode || ""),
+        title: String(b.title || ""),
+        sub_series: String(b.sub_series || ""),
+        volume: String(b.volume || ""),
+        publisher: String(b.publisher || ""),
+        author: String(b.author || ""),
+        original_status: String(b.status || "available"),
+        verification_status: "unverified",
+        seen_order: null,
+        added_from_mobile: false,
+      }))
+    );
+    setCaliperAnchors([]);
+    setPhotoCapture(null);
+    setPhotoRotation(0);
+    setRemainingPromptOpen(false);
+    setVoiceBanner(null);
+  }, [open, sessionNonce, selectedCabinet, shelfNumber]);
+
+  useAndroidBackLayer(open && remainingPromptOpen, BACK_PRIORITY.WIZARD_PROMPT, () => {
+    setRemainingPromptOpen(false);
+    return true;
+  });
+
+  useAndroidBackLayer(open && addDrawerOpen, BACK_PRIORITY.WIZARD_DRAWER, () => {
+    setAddDrawerOpen(false);
+    return true;
+  });
+
+  useAndroidBackLayer(open, BACK_PRIORITY.WIZARD, () => {
+    if (step === 3) {
+      if (!sending) setStep(2);
+      return true;
+    }
+    if (step === 2) {
+      setStep(1);
+      return true;
+    }
+    onClose();
+    return true;
+  });
+
+  const unverifiedCount = useMemo(
+    () => draftItems.filter((it) => it.verification_status === "unverified").length,
+    [draftItems]
   );
 
-  useEffect(() => {
-    if (!open) return;
-    hydrateShelfContext(selectedCabinet, shelfNumber);
-  }, [open, selectedCabinet, shelfNumber, hydrateShelfContext]);
-
-  const counts = useMemo(() => {
-    let standing = 0;
-    let lyingTop = 0;
-    let missing = 0;
-    for (const item of draftItems) {
-      if (item.status_choice === "standing") standing++;
-      else if (item.status_choice === "lying_top") lyingTop++;
-      else missing++;
-    }
-    return { standing, lyingTop, missing };
-  }, [draftItems]);
-
   const standingCandidates = useMemo(
-    () => draftItems.filter((it) => it.status_choice === "standing"),
+    () => draftItems.filter((it) => it.verification_status === "standing"),
     [draftItems]
   );
 
@@ -279,31 +314,48 @@ export const ShelfAuditWizard: React.FC<ShelfAuditWizardProps> = ({
   }, [addSearchQuery, activeBooks, draftItems]);
 
   const appendBookToShelfDraft = useCallback((book: BookDoc) => {
-    setDraftItems((prev) => {
-      if (prev.some((x) => x.book_sync_id === book.sync_id || (book.barcode && x.barcode === book.barcode))) {
-        return prev.map((x) =>
-          x.book_sync_id === book.sync_id ? { ...x, status_choice: "standing" } : x
-        );
-      }
-      return [
-        ...prev,
-        {
-          book_sync_id: book.sync_id,
-          barcode: String(book.barcode || ""),
-          title: String(book.title || ""),
-          sub_series: String(book.sub_series || ""),
-          volume: String(book.volume || ""),
-          publisher: String(book.publisher || ""),
-          author: String(book.author || ""),
-          original_status: String(book.status || "available"),
-          status_choice: "standing",
-          added_from_mobile: true,
-        },
-      ];
-    });
+    setDraftItems((prev) =>
+      appendPresentBookToAudit(prev, () => ({
+        book_sync_id: book.sync_id,
+        barcode: String(book.barcode || ""),
+        title: String(book.title || ""),
+        sub_series: String(book.sub_series || ""),
+        volume: String(book.volume || ""),
+        publisher: String(book.publisher || ""),
+        author: String(book.author || ""),
+        original_status: String(book.status || "available"),
+      }))
+    );
     setAddDrawerOpen(false);
     setAddSearchQuery("");
   }, []);
+
+  const handleChangeStep2Status = useCallback(
+    (target: { book_sync_id: string | null; barcode: string }, nextStatus: Step2VerificationStatus) => {
+      setDraftItems((prev) => applyItemVerificationChange(prev, target, nextStatus));
+    },
+    []
+  );
+
+  const handleMarkAllStanding = useCallback(() => {
+    setDraftItems((prev) => markAllUnverifiedItems(prev, "standing"));
+  }, []);
+
+  const handleResolveRemainingAndContinue = useCallback((mode: "missing" | "standing") => {
+    setDraftItems((prev) => markAllUnverifiedItems(prev, mode));
+    setRemainingPromptOpen(false);
+    setFeedback(null);
+    setStep(3);
+  }, []);
+
+  const handleStep2Continue = useCallback(() => {
+    if (unverifiedCount > 0) {
+      setRemainingPromptOpen(true);
+      return;
+    }
+    setFeedback(null);
+    setStep(3);
+  }, [unverifiedCount]);
 
   const handleDetectedBarcode = useCallback(
     (code: string) => {
@@ -494,7 +546,7 @@ export const ShelfAuditWizard: React.FC<ShelfAuditWizardProps> = ({
     }
   };
 
-  const toggleCaliperAnchorBook = (book: DraftAuditBookItem) => {
+  const toggleCaliperAnchorBook = (book: Step2ChecklistBookItem) => {
     setCaliperAnchors((prev) => {
       const existsIdx = prev.findIndex((a) => a.barcode === book.barcode && a.book_sync_id === book.book_sync_id);
       if (existsIdx >= 0) {
@@ -558,21 +610,14 @@ export const ShelfAuditWizard: React.FC<ShelfAuditWizardProps> = ({
         shelfNumber,
         reportedWidthCm: parsedWidthNum,
         imageRotation: photoRotation,
-        items: draftItems.map((d) => ({
-          book_sync_id: d.book_sync_id,
-          barcode: d.barcode,
-          title: d.title,
-          volume: d.volume || undefined,
-          publisher: d.publisher || undefined,
-          status_choice: d.status_choice,
-          added_from_mobile: d.added_from_mobile || undefined,
-        })),
+        items: serializeStep2ItemsForRelay(draftItems),
         caliperAnchors: validAnchors,
       });
 
       setPhotoCapture(null);
       setPhotoRotation(0);
       setCaliperAnchors([]);
+      setSessionNonce((n) => n + 1);
 
       const maxShelves = Math.max(1, Number(selectedCabinet.shelves_count || 1));
       if (advanceToNextShelf) {
@@ -815,16 +860,6 @@ export const ShelfAuditWizard: React.FC<ShelfAuditWizardProps> = ({
 
         {step === 2 && selectedCabinet && (
           <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface)] px-3.5 py-2.5 text-xs">
-              <div className="font-bold text-[var(--otzar-text)]">
-                ארון {selectedCabinet.code} · מדף {shelfNumber} · {parsedWidthNum} ס&quot;מ
-              </div>
-              <div className="flex items-center gap-2.5 tabular-nums font-semibold">
-                <span className="text-emerald-700 dark:text-emerald-300">עומדים: {counts.standing}</span>
-                <span className="text-amber-700 dark:text-amber-300">שוכבים: {counts.lyingTop}</span>
-                <span className="text-[var(--otzar-text-muted)]">לא כאן: {counts.missing}</span>
-              </div>
-            </div>
 
             <div className="flex gap-2">
               <button
@@ -911,78 +946,18 @@ export const ShelfAuditWizard: React.FC<ShelfAuditWizardProps> = ({
               </div>
             )}
 
-            {draftItems.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-[var(--otzar-border-muted)] bg-[var(--otzar-surface)] p-6 text-center text-xs text-[var(--otzar-text-muted)]">
-                אין ספרים רשומים כרגע על מדף {shelfNumber} בארון {selectedCabinet.code}. ניתן להוסיף ספרים מהקטלוג או להמשיך לצילום.
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {draftItems.map((item) => {
-                  const statusLabel =
-                    item.status_choice === "standing"
-                      ? t("mobile.shelfAuditStatusStanding")
-                      : item.status_choice === "lying_top"
-                      ? t("mobile.shelfAuditStatusLyingTop")
-                      : t("mobile.shelfAuditStatusMissing");
-                  const pillCls =
-                    item.status_choice === "standing"
-                      ? "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-200"
-                      : item.status_choice === "lying_top"
-                      ? "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-200"
-                      : "border-slate-300 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300";
-
-                  return (
-                    <div
-                      key={item.book_sync_id || item.barcode}
-                      className="space-y-2 rounded-2xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface)] p-3"
-                    >
-                      <p className="text-sm font-bold leading-snug text-[var(--otzar-text)] whitespace-normal break-words">
-                        {item.title}
-                      </p>
-                      <div className="flex items-end justify-between gap-2.5">
-                        <div className="min-w-0 flex-1 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--otzar-text-muted)]">
-                          {item.sub_series && (
-                            <span className="rounded-md border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] px-1.5 py-0.5 font-medium text-[var(--otzar-text)]">
-                              {item.sub_series}
-                            </span>
-                          )}
-                          {item.volume && (
-                            <span className="rounded-md bg-[var(--otzar-accent-soft)] px-1.5 py-0.5 font-bold text-[var(--otzar-accent)]">
-                              {formatAuditVolumeLabel(item.volume)}
-                            </span>
-                          )}
-                          <span dir="ltr" className="rounded-md bg-[var(--otzar-bg)] px-1.5 py-0.5 font-mono font-semibold text-[var(--otzar-text)]">
-                            {item.barcode}
-                          </span>
-                          {item.publisher && <span>· {item.publisher}</span>}
-                          {item.original_status === "loaned" && (
-                            <span className="font-semibold text-amber-700 dark:text-amber-300">· מושאל במערכת</span>
-                          )}
-                          {item.added_from_mobile && (
-                            <span className="font-semibold text-[var(--otzar-accent)]">· נוסף בסריקה</span>
-                          )}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setDraftItems((prev) =>
-                              prev.map((x) =>
-                                x.book_sync_id === item.book_sync_id && x.barcode === item.barcode
-                                  ? { ...x, status_choice: cycleAuditChoice(x.status_choice) }
-                                  : x
-                              )
-                            );
-                          }}
-                          className={`min-h-[40px] min-w-[88px] shrink-0 rounded-xl border px-3 text-xs font-extrabold transition-transform active:scale-95 ${pillCls}`}
-                        >
-                          {statusLabel}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+            <ShelfAuditStep2Checklist
+              cabinetCode={selectedCabinet.code}
+              shelfNumber={shelfNumber}
+              reportedWidthCm={parsedWidthNum}
+              items={draftItems}
+              formatVolumeLabel={formatAuditVolumeLabel}
+              onChangeStatus={handleChangeStep2Status}
+              onMarkAllStanding={handleMarkAllStanding}
+              remainingPromptOpen={remainingPromptOpen}
+              onCloseRemainingPrompt={() => setRemainingPromptOpen(false)}
+              onResolveRemainingAndContinue={handleResolveRemainingAndContinue}
+            />
           </div>
         )}
 
@@ -1247,10 +1222,7 @@ export const ShelfAuditWizard: React.FC<ShelfAuditWizardProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setFeedback(null);
-                  setStep(3);
-                }}
+                onClick={handleStep2Continue}
                 className="flex min-h-[52px] flex-1 items-center justify-center gap-2 rounded-2xl bg-[var(--otzar-accent)] px-4 text-base font-bold text-white shadow-sm active:scale-95"
               >
                 <span>{t("mobile.shelfAuditContinueToPhoto")}</span>

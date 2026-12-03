@@ -14,7 +14,6 @@ import {
   RotateCw,
   Ruler,
   ScanLine,
-  Search,
   Send,
   SkipForward,
   X,
@@ -30,11 +29,13 @@ import { listenHebrewNumberOnce } from "../../lib/speechRecognition.ts";
 import {
   appendPresentBookToAudit,
   applyItemVerificationChange,
+  getNextSeenOrder,
   markAllUnverifiedItems,
   serializeStep2ItemsForRelay,
   type AuditStatusChoice,
   type Step2VerificationStatus,
 } from "../../../shared/torah/shelfAuditOrder.ts";
+import { AddBookToShelfPanel } from "./AddBookToShelfPanel.tsx";
 import { BACK_PRIORITY, useAndroidBackLayer } from "../../lib/androidBackButton.ts";
 import { useStrings } from "../../lib/stringsContext.tsx";
 import { BarcodeScannerModal } from "../BarcodeScannerModal.tsx";
@@ -78,12 +79,14 @@ interface ShelfAuditWizardProps {
     items: Array<{
       book_sync_id: string | null;
       barcode: string;
+      temp_id?: string;
       title: string;
       volume?: string;
       publisher?: string;
       status_choice: AuditStatusChoice;
       seen_order?: number | null;
       added_from_mobile?: boolean;
+      pending_catalog_creation?: boolean;
     }>;
     caliperAnchors: Array<{
       book_sync_id: string | null;
@@ -313,25 +316,78 @@ export const ShelfAuditWizard: React.FC<ShelfAuditWizardProps> = ({
     return out;
   }, [addSearchQuery, activeBooks, draftItems]);
 
-  const appendBookToShelfDraft = useCallback((book: BookDoc) => {
-    setDraftItems((prev) =>
-      appendPresentBookToAudit(prev, () => ({
-        book_sync_id: book.sync_id,
-        barcode: String(book.barcode || ""),
-        title: String(book.title || ""),
-        sub_series: String(book.sub_series || ""),
-        volume: String(book.volume || ""),
-        publisher: String(book.publisher || ""),
-        author: String(book.author || ""),
-        original_status: String(book.status || "available"),
-      }))
-    );
-    setAddDrawerOpen(false);
-    setAddSearchQuery("");
-  }, []);
+  const appendBookToShelfDraft = useCallback(
+    (book: BookDoc) => {
+      const assignedOrder = getNextSeenOrder(draftItems);
+      setDraftItems((prev) =>
+        appendPresentBookToAudit(prev, () => ({
+          book_sync_id: book.sync_id,
+          barcode: String(book.barcode || ""),
+          title: String(book.title || ""),
+          sub_series: String(book.sub_series || ""),
+          volume: String(book.volume || ""),
+          publisher: String(book.publisher || ""),
+          author: String(book.author || ""),
+          original_status: String(book.status || "available"),
+        }))
+      );
+      setAddDrawerOpen(false);
+      setAddSearchQuery("");
+      setFeedback({
+        type: "ok",
+        text: t("mobile.shelfAuditAddedConfirmMsg", {
+          title: String(book.title || ""),
+          order: assignedOrder,
+        }),
+      });
+    },
+    [draftItems, t]
+  );
+
+  const handleAddUncatalogedBook = useCallback(
+    (params: { title: string; barcode: string; placementOrientation: "standing" | "lying_top" }) => {
+      const cleanBarcode = params.barcode.trim();
+      if (cleanBarcode) {
+        const matched = activeBooks.find(
+          (b) => String(b.barcode || "").trim().toLowerCase() === cleanBarcode.toLowerCase()
+        );
+        if (matched) {
+          appendBookToShelfDraft(matched);
+          return;
+        }
+      }
+      const tempId = `mobnew-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const assignedOrder = getNextSeenOrder(draftItems);
+      setDraftItems((prev) =>
+        appendPresentBookToAudit(prev, () => ({
+          book_sync_id: null,
+          barcode: cleanBarcode,
+          temp_id: tempId,
+          title: params.title.trim(),
+          sub_series: "",
+          volume: "",
+          publisher: "",
+          author: "",
+          original_status: "available",
+          pending_catalog_creation: true,
+          initial_status: params.placementOrientation,
+        }))
+      );
+      setAddDrawerOpen(false);
+      setAddSearchQuery("");
+      setFeedback({
+        type: "ok",
+        text: t("mobile.shelfAuditAddedConfirmMsg", {
+          title: params.title.trim(),
+          order: assignedOrder,
+        }),
+      });
+    },
+    [activeBooks, appendBookToShelfDraft, draftItems, t]
+  );
 
   const handleChangeStep2Status = useCallback(
-    (target: { book_sync_id: string | null; barcode: string }, nextStatus: Step2VerificationStatus) => {
+    (target: { book_sync_id: string | null; barcode: string; temp_id?: string }, nextStatus: Step2VerificationStatus) => {
       setDraftItems((prev) => applyItemVerificationChange(prev, target, nextStatus));
     },
     []
@@ -882,68 +938,14 @@ export const ShelfAuditWizard: React.FC<ShelfAuditWizardProps> = ({
             </div>
 
             {addDrawerOpen && (
-              <div className="space-y-2 rounded-2xl border border-[var(--otzar-accent)]/50 bg-[var(--otzar-surface)] p-3">
-                <div className="relative">
-                  <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--otzar-text-muted)]" />
-                  <input
-                    type="text"
-                    value={addSearchQuery}
-                    onChange={(e) => setAddSearchQuery(e.target.value)}
-                    placeholder="חפש לפי שם ספר, מחבר או ברקוד..."
-                    className="min-h-[44px] w-full rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] pl-3 pr-9 text-sm text-[var(--otzar-text)] outline-none focus:border-[var(--otzar-accent)]"
-                  />
-                </div>
-                {addSearchQuery.trim() && (
-                  <div className="max-h-52 divide-y divide-[var(--otzar-border-muted)] overflow-y-auto rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]">
-                    {addSearchResults.length === 0 ? (
-                      <p className="p-3 text-center text-xs text-[var(--otzar-text-muted)]">
-                        לא נמצאו ספרים תואמים בקטלוג
-                      </p>
-                    ) : (
-                      addSearchResults.map((b) => (
-                        <button
-                          key={b.sync_id}
-                          type="button"
-                          onClick={() => appendBookToShelfDraft(b)}
-                          className="flex w-full items-start justify-between gap-2.5 px-3 py-2.5 text-right active:bg-[var(--otzar-surface-alt)]"
-                        >
-                          <div className="min-w-0 flex-1 space-y-1">
-                            <p className="text-sm font-bold leading-snug text-[var(--otzar-text)] whitespace-normal break-words">
-                              {b.title}
-                            </p>
-                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--otzar-text-muted)]">
-                              {b.sub_series && (
-                                <span className="rounded-md border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface)] px-1.5 py-0.5 font-medium text-[var(--otzar-text)]">
-                                  {b.sub_series}
-                                </span>
-                              )}
-                              {b.volume && (
-                                <span className="rounded-md bg-[var(--otzar-accent-soft)] px-1.5 py-0.5 font-bold text-[var(--otzar-accent)]">
-                                  {formatAuditVolumeLabel(b.volume)}
-                                </span>
-                              )}
-                              <span>
-                                ברקוד{" "}
-                                <span dir="ltr" className="font-mono font-semibold text-[var(--otzar-text)]">
-                                  {b.barcode}
-                                </span>
-                              </span>
-                              {b.cabinet_code && (
-                                <span>
-                                  · רשום כעת: ארון {b.cabinet_code} מדף {b.shelf_number || 1}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                          <span className="mt-0.5 shrink-0 rounded-lg bg-[var(--otzar-accent)] px-2.5 py-1 text-xs font-bold text-white">
-                            הוסף
-                          </span>
-                        </button>
-                      ))
-                    )}
-                  </div>
-                )}
-              </div>
+              <AddBookToShelfPanel
+                query={addSearchQuery}
+                onQueryChange={setAddSearchQuery}
+                results={addSearchResults}
+                formatVolumeLabel={formatAuditVolumeLabel}
+                onSelectCatalogBook={appendBookToShelfDraft}
+                onAddUncatalogedBook={handleAddUncatalogedBook}
+              />
             )}
 
             <ShelfAuditStep2Checklist

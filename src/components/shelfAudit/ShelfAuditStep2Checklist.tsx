@@ -9,6 +9,7 @@ import { useStrings } from "../../lib/stringsContext.tsx";
 export interface Step2ChecklistBookItem {
   book_sync_id: string | null;
   barcode: string;
+  temp_id?: string;
   title: string;
   sub_series: string;
   volume: string;
@@ -18,6 +19,7 @@ export interface Step2ChecklistBookItem {
   verification_status: Step2VerificationStatus;
   seen_order: number | null;
   added_from_mobile: boolean;
+  pending_catalog_creation?: boolean;
 }
 
 interface ShelfAuditStep2ChecklistProps {
@@ -27,7 +29,7 @@ interface ShelfAuditStep2ChecklistProps {
   items: Step2ChecklistBookItem[];
   formatVolumeLabel: (raw: string) => string;
   onChangeStatus: (
-    target: { book_sync_id: string | null; barcode: string },
+    target: { book_sync_id: string | null; barcode: string; temp_id?: string },
     nextStatus: Step2VerificationStatus
   ) => void;
   onMarkAllStanding: () => void;
@@ -75,7 +77,7 @@ export const ShelfAuditStep2Checklist: React.FC<ShelfAuditStep2ChecklistProps> =
   }, [items]);
 
   const itemKey = (it: Step2ChecklistBookItem, idx: number) =>
-    it.book_sync_id || it.barcode || String(idx);
+    it.temp_id || it.book_sync_id || it.barcode || String(idx);
 
   return (
     <div className="space-y-3">
@@ -136,7 +138,7 @@ export const ShelfAuditStep2Checklist: React.FC<ShelfAuditStep2ChecklistProps> =
           ) : (
             <div className="space-y-2">
               {unverifiedItems.map((item, idx) => {
-                const target = { book_sync_id: item.book_sync_id, barcode: item.barcode };
+                const target = { book_sync_id: item.book_sync_id, barcode: item.barcode, temp_id: item.temp_id };
                 const borrowed = isBorrowedBookStatus(item.original_status);
                 return (
                   <div
@@ -164,12 +166,14 @@ export const ShelfAuditStep2Checklist: React.FC<ShelfAuditStep2ChecklistProps> =
                               {formatVolumeLabel(item.volume)}
                             </span>
                           )}
-                          <span
-                            dir="ltr"
-                            className="rounded-md bg-[var(--otzar-bg)] px-1.5 py-0.5 font-mono font-semibold text-[var(--otzar-text)]"
-                          >
-                            {item.barcode}
-                          </span>
+                          {item.barcode && (
+                            <span
+                              dir="ltr"
+                              className="rounded-md bg-[var(--otzar-bg)] px-1.5 py-0.5 font-mono font-semibold text-[var(--otzar-text)]"
+                            >
+                              {item.barcode}
+                            </span>
+                          )}
                           {item.publisher && <span>· {item.publisher}</span>}
                           {borrowed && (
                             <span className="rounded-md border border-amber-300/80 bg-amber-50 px-1.5 py-0.5 font-bold text-amber-800 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
@@ -178,6 +182,11 @@ export const ShelfAuditStep2Checklist: React.FC<ShelfAuditStep2ChecklistProps> =
                           )}
                           {item.added_from_mobile && (
                             <span className="font-semibold text-[var(--otzar-accent)]">· נוסף בסריקה</span>
+                          )}
+                          {item.pending_catalog_creation && (
+                            <span className="rounded-md bg-sky-100 px-1.5 py-0.5 font-bold text-sky-800 dark:bg-sky-950/50 dark:text-sky-200">
+                              {t("mobile.shelfAuditUncatalogedTag")}
+                            </span>
                           )}
                         </div>
                       </div>
@@ -235,7 +244,7 @@ export const ShelfAuditStep2Checklist: React.FC<ShelfAuditStep2ChecklistProps> =
               {!checkedCollapsed && (
                 <div className="divide-y divide-[var(--otzar-border-muted)]/70">
                   {checkedItems.map((item, idx) => {
-                    const target = { book_sync_id: item.book_sync_id, barcode: item.barcode };
+                    const target = { book_sync_id: item.book_sync_id, barcode: item.barcode, temp_id: item.temp_id };
                     const borrowed = isBorrowedBookStatus(item.original_status);
                     const badgeLabel =
                       item.verification_status === "standing"
@@ -268,9 +277,24 @@ export const ShelfAuditStep2Checklist: React.FC<ShelfAuditStep2ChecklistProps> =
                                   {formatVolumeLabel(item.volume)}
                                 </span>
                               )}
-                              <span dir="ltr" className="font-mono font-semibold text-[var(--otzar-text)]">
-                                {item.barcode}
-                              </span>
+                              {item.barcode && (
+                                <span dir="ltr" className="font-mono font-semibold text-[var(--otzar-text)]">
+                                  {item.barcode}
+                                </span>
+                              )}
+                              {item.seen_order != null && (
+                                <span dir="ltr" className="font-bold text-[var(--otzar-accent)]">
+                                  #{item.seen_order}
+                                </span>
+                              )}
+                              {item.added_from_mobile && (
+                                <span className="font-semibold text-[var(--otzar-accent)]">· נוסף בסריקה</span>
+                              )}
+                              {item.pending_catalog_creation && (
+                                <span className="rounded-md bg-sky-100 px-1.5 py-0.5 font-bold text-sky-800 dark:bg-sky-950/50 dark:text-sky-200">
+                                  {t("mobile.shelfAuditUncatalogedTag")}
+                                </span>
+                              )}
                               {borrowed && (
                                 <span className="rounded-md border border-amber-300/70 bg-amber-50/70 px-1.5 py-0.5 font-semibold text-amber-800 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
                                   {t("mobile.shelfAuditBorrowedTag")}

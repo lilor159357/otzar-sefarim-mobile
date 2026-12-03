@@ -821,12 +821,14 @@ export class MobileOtzarClient {
     items: Array<{
       book_sync_id: string | null;
       barcode: string;
+      temp_id?: string;
       title: string;
       volume?: string;
       publisher?: string;
       status_choice: "standing" | "lying_top" | "missing";
       seen_order?: number | null;
       added_from_mobile?: boolean;
+      pending_catalog_creation?: boolean;
     }>;
     caliperAnchors: Array<{
       book_sync_id: string | null;

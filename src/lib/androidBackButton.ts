@@ -88,7 +88,9 @@ export function useAndroidHardwareBackHost(options: {
       const now = Date.now();
       if (lastExitAttemptRef.current > 0 && now - lastExitAttemptRef.current <= windowMs) {
         lastExitAttemptRef.current = 0;
-        void CapacitorApp.exitApp();
+        void CapacitorApp.minimizeApp().catch(() => {
+          void CapacitorApp.exitApp();
+        });
         return;
       }
 

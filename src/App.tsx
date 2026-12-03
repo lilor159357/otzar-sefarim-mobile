@@ -143,12 +143,16 @@ export function App() {
   }, [themePreset, themeMode]);
 
   useEffect(() => {
-    if (initialConn) {
-      client.connect(initialConn).catch(() => {
+    void getInstalledVersion().then(setInstalledVersion);
+    let cancelled = false;
+    void client.ensureCacheHydrated().then(() => {
+      if (cancelled || !initialConn) return;
+      return client.connect(initialConn).catch(() => {
         // Offline / error state already recorded in snapshot; cached library remains browsable
       });
-    }
+    });
     return () => {
+      cancelled = true;
       void client.disconnect();
     };
   }, [client, initialConn]);
@@ -293,10 +297,7 @@ export function App() {
     }
   }, [updateInfo]);
 
-  useEffect(() => {
-    void getInstalledVersion().then(setInstalledVersion);
-    void client.hydrateCache();
-  }, [client]);
+
 
   useEffect(() => {
     const prefs = loadUpdatePrefs();

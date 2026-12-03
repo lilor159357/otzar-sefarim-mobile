@@ -24,6 +24,12 @@ import {
 } from "firebase/firestore";
 import type { StringOverrideRecord } from "../../shared/strings/engine.ts";
 import { sanitizeBookDisplayLayoutConfig } from "../../shared/torah/volumeAndCoverage.ts";
+import {
+  createSingleFlightHydrator,
+  resolveEntitySyncPlan,
+  resolveListenerCursor,
+  type MobileSyncEntity,
+} from "../../shared/torah/mobileSyncStrategy.ts";
 import type {
   BookDoc,
   BorrowerDoc,
@@ -217,6 +223,15 @@ export class MobileOtzarClient {
   private onChange: () => void;
   private onStringsChange?: (records: Record<string, StringOverrideRecord>) => void;
 
+  private hydrator = createSingleFlightHydrator<MobileLibraryCache>(
+    () => loadMobileCacheAsync(),
+    (stored) => {
+      this.cache = stored;
+      this.snapshot.lastSyncAt = stored.lastSyncAt;
+      this.onChange();
+    }
+  );
+
   constructor(onChange: () => void) {
     this.onChange = onChange;
   }
@@ -270,16 +285,16 @@ export class MobileOtzarClient {
     this.onChange();
   }
 
-  public async hydrateCache(): Promise<void> {
-    const stored = await loadMobileCacheAsync();
-    if (stored) {
-      this.cache = stored;
-      this.snapshot.lastSyncAt = stored.lastSyncAt;
-      this.onChange();
-    }
+  public ensureCacheHydrated(): Promise<void> {
+    return this.hydrator.ensureHydrated();
+  }
+
+  public hydrateCache(): Promise<void> {
+    return this.ensureCacheHydrated();
   }
 
   public clearCache(): void {
+    this.hydrator.markSuperseded();
     this.cache = defaultCache();
     void idbRemove(CACHE_STORAGE_KEY);
     try { localStorage.removeItem(CACHE_STORAGE_KEY); } catch {}
@@ -289,16 +304,22 @@ export class MobileOtzarClient {
 
   public async connect(cfg: MobileConnectionConfig): Promise<void> {
     await this.disconnect();
+    await this.ensureCacheHydrated();
+    const connectSeq = ++this.appSeq;
     this.snapshot.connecting = true;
     this.snapshot.error = null;
     this.snapshot.projectId = cfg.firebaseConfig.projectId;
     this.onChange();
 
     try {
-      const app = initializeApp(cfg.firebaseConfig, `otzar-mobile-${++this.appSeq}`);
+      const app = initializeApp(cfg.firebaseConfig, `otzar-mobile-${connectSeq}`);
       const auth = getAuth(app);
       const fsClient = initializeFirestore(app, { experimentalForceLongPolling: cfg.forceLongPolling !== false });
       await signInWithEmailAndPassword(auth, cfg.email.trim(), cfg.password);
+      if (this.appSeq !== connectSeq) {
+        try { await deleteApp(app); } catch {}
+        return;
+      }
       this.authEmail = cfg.email.trim();
 
       this.app = app;
@@ -310,8 +331,10 @@ export class MobileOtzarClient {
       void this.pullUiStrings().catch(() => {});
 
       await this.pullAllDeltas();
-      this.startListeners();
+      if (this.appSeq !== connectSeq) return;
+      await this.startListeners(connectSeq);
     } catch (err) {
+      if (this.appSeq !== connectSeq) return;
       this.snapshot.connected = false;
       this.snapshot.connecting = false;
       this.snapshot.offline = !navigator.onLine;
@@ -322,8 +345,9 @@ export class MobileOtzarClient {
   }
 
   public async syncNow(): Promise<void> {
+    await this.ensureCacheHydrated();
     if (!this.firestore) return;
-    await this.pullAllDeltas({ fullReconcile: true });
+    await this.pullAllDeltas({ fullReconcile: false });
   }
 
   private applyDoc(entity: "cabinet" | "borrower" | "book" | "loan", id: string, raw: Record<string, unknown>) {
@@ -413,14 +437,32 @@ export class MobileOtzarClient {
     }
   }
 
+  private getSyncCursorState() {
+    return {
+      cursors: this.cache.cursors,
+      lastSyncAt: this.cache.lastSyncAt,
+      lastSmallReconcileAt: this.cache.lastFullReconcileAt,
+      hasCachedCabinets: Object.keys(this.cache.cabinets).length > 0,
+      hasCachedBooks: Object.keys(this.cache.books).length > 0,
+      hasCachedBorrowers: Object.keys(this.cache.borrowers).length > 0,
+      hasCachedLoans: Object.keys(this.cache.loans).length > 0,
+    };
+  }
+
   private async pullAllDeltas(options?: { fullReconcile?: boolean }): Promise<void> {
+    await this.ensureCacheHydrated();
     if (!this.firestore) return;
     const fsClient = this.firestore;
 
+    let metaChanged = false;
     try {
       const metaSnap = await getDoc(doc(fsClient, "library_meta", "settings"));
       if (metaSnap.exists()) {
         const m = metaSnap.data();
+        const remoteMetaUpdated = String(m.updated_at || "");
+        if (!remoteMetaUpdated || remoteMetaUpdated !== String(this.cache.meta.updated_at || "")) {
+          metaChanged = true;
+        }
         this.cache.meta = {
           library_name: String(m.library_name || this.cache.meta.library_name || "אוצר ספרים"),
           default_loan_days: Number(m.default_loan_days) || 14,
@@ -435,31 +477,32 @@ export class MobileOtzarClient {
           book_display_layout: m.book_display_layout
             ? sanitizeBookDisplayLayoutConfig(m.book_display_layout)
             : this.cache.meta.book_display_layout,
-          updated_at: String(m.updated_at || ""),
+          updated_at: remoteMetaUpdated,
         };
       }
     } catch {}
 
-    const lastReconcileMs = this.cache.lastFullReconcileAt ? Date.parse(this.cache.lastFullReconcileAt) : NaN;
-    const reconcileDue =
-      !this.cache.reconcileVersion ||
-      this.cache.reconcileVersion < 1 ||
-      !Number.isFinite(lastReconcileMs) ||
-      Date.now() - lastReconcileMs >= 12 * 60 * 60 * 1000;
-    const fullReconcile = Boolean(options?.fullReconcile || reconcileDue);
+    const explicitFullReconcile = Boolean(options?.fullReconcile);
+    const syncState = this.getSyncCursorState();
 
-    const mapCols: Array<{ col: string; entity: "cabinet" | "borrower" | "book" | "loan" }> = [
+    const mapCols: Array<{ col: string; entity: MobileSyncEntity }> = [
       { col: "cabinets", entity: "cabinet" },
       { col: "borrowers", entity: "borrower" },
       { col: "books", entity: "book" },
       { col: "loans", entity: "loan" },
     ];
 
+    let anyDataChanged = false;
+    let cursorAdvanced = false;
+    let didSmallReconcile = false;
+
     for (const { col, entity } of mapCols) {
-      const initialCursor = fullReconcile ? "" : (this.cache.cursors[entity] || "");
-      let maxCursor = this.cache.cursors[entity] || "";
+      const plan = resolveEntitySyncPlan(entity, syncState, { fullReconcile: explicitFullReconcile });
+      const initialCursor = plan.fullScan ? "" : plan.cursor;
+      const prevCursor = String(this.cache.cursors[entity] || "");
+      let maxCursor = prevCursor || initialCursor;
       let lastDoc: QueryDocumentSnapshot<DocumentData> | null = null;
-      const seenIds = fullReconcile ? new Set<string>() : null;
+      const seenIds = plan.fullScan ? new Set<string>() : null;
       let hitPageCap = false;
       for (let page = 0; page < 100; page++) {
         const constraints: QueryConstraint[] = [];
@@ -474,6 +517,7 @@ export class MobileOtzarClient {
         const q = query(collection(fsClient, col), ...constraints);
         const snap: QuerySnapshot<DocumentData> = await getDocs(q);
         if (snap.empty) break;
+        anyDataChanged = true;
         for (const d of snap.docs) {
           const data = d.data();
           const u = String(data.updated_at || "");
@@ -497,37 +541,56 @@ export class MobileOtzarClient {
         for (const cachedKey of Object.keys(map)) {
           if (!seenIds.has(cachedKey)) {
             delete map[cachedKey];
+            anyDataChanged = true;
           }
         }
       }
-      this.cache.cursors[entity] = maxCursor;
+      if (maxCursor && maxCursor !== prevCursor) {
+        this.cache.cursors[entity] = maxCursor;
+        cursorAdvanced = true;
+      }
+      if (plan.fullScan && entity === "cabinet") {
+        didSmallReconcile = true;
+      }
     }
 
     const nowIso = new Date().toISOString();
-    this.cache.lastSyncAt = nowIso;
-    if (fullReconcile) {
-      this.cache.reconcileVersion = 1;
-      this.cache.lastFullReconcileAt = nowIso;
+    const shouldPersist =
+      anyDataChanged ||
+      cursorAdvanced ||
+      metaChanged ||
+      explicitFullReconcile ||
+      didSmallReconcile ||
+      !this.cache.lastSyncAt;
+
+    if (shouldPersist) {
+      this.cache.lastSyncAt = nowIso;
+      if (explicitFullReconcile || didSmallReconcile) {
+        this.cache.reconcileVersion = 1;
+        this.cache.lastFullReconcileAt = nowIso;
+      }
+      saveMobileCache(this.cache);
     }
-    this.snapshot.lastSyncAt = nowIso;
+    this.snapshot.lastSyncAt = this.cache.lastSyncAt || nowIso;
     this.snapshot.error = null;
-    saveMobileCache(this.cache);
     this.onChange();
   }
 
-  private startListeners(): void {
-    if (!this.firestore) return;
+  private async startListeners(expectedSeq?: number): Promise<void> {
+    await this.ensureCacheHydrated();
+    if (!this.firestore || (expectedSeq !== undefined && this.appSeq !== expectedSeq)) return;
     const fsClient = this.firestore;
 
-    const entities: Array<{ col: string; entity: "cabinet" | "borrower" | "book" | "loan" }> = [
+    const entities: Array<{ col: string; entity: MobileSyncEntity }> = [
       { col: "cabinets", entity: "cabinet" },
       { col: "borrowers", entity: "borrower" },
       { col: "books", entity: "book" },
       { col: "loans", entity: "loan" },
     ];
+    const listenerSyncState = this.getSyncCursorState();
 
     for (const { col, entity } of entities) {
-      const cursor = this.cache.cursors[entity] || "";
+      const cursor = resolveListenerCursor(entity, listenerSyncState);
       const q = cursor
         ? query(collection(fsClient, col), where("updated_at", ">", cursor), orderBy("updated_at", "asc"), limit(100))
         : query(collection(fsClient, col), orderBy("updated_at", "asc"), limit(100));

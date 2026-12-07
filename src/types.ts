@@ -14,6 +14,9 @@ export interface RoomDimensions {
 }
 
 import type { BookDisplayLayoutConfig } from "../shared/torah/volumeAndCoverage.ts";
+import type { SideWallMode } from "../shared/torah/cabinetCapacity.ts";
+import type { UnifiedShelfDoc } from "../shared/torah/shelfModel.ts";
+export type { UnifiedShelfDoc };
 
 export interface VolumeNotationRule {
   symbol: string;
@@ -36,6 +39,8 @@ export interface CabinetDoc {
   wall_thickness_cm?: number | null;
   shelf_thickness_cm?: number | null;
   internal_dividers?: number | null;
+  left_wall_mode?: SideWallMode | null;
+  right_wall_mode?: SideWallMode | null;
   shelf_widths_json?: string | null;
   rotation: number;
   lock_position?: number | boolean | null;

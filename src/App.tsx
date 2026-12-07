@@ -29,6 +29,7 @@ import { AiRelayTab } from "./components/AiRelayTab.tsx";
 import { ConnectionTab } from "./components/ConnectionTab.tsx";
 import { BugReportModal } from "./components/BugReportModal.tsx";
 import { ShelfAuditWizard } from "./components/shelfAudit/ShelfAuditWizard.tsx";
+import { QuickShelfMeasureSheet } from "./components/shelfAudit/QuickShelfMeasureSheet.tsx";
 import { useStrings } from "./lib/stringsContext.tsx";
 import {
   BACK_PRIORITY,
@@ -84,6 +85,7 @@ export function App() {
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [bugModalOpen, setBugModalOpen] = useState(false);
   const [shelfAuditOpen, setShelfAuditOpen] = useState(false);
+  const [quickMeasureOpen, setQuickMeasureOpen] = useState(false);
   const [, setTick] = useState(0);
 
   const clientRef = useRef<MobileOtzarClient | null>(null);
@@ -465,6 +467,7 @@ export function App() {
             connected={sync.connected}
             onSendRelay={(params) => client.sendRelayPhotos(params)}
             onOpenShelfAudit={() => setShelfAuditOpen(true)}
+            onOpenQuickMeasure={() => setQuickMeasureOpen(true)}
           />
         )}
 
@@ -506,6 +509,16 @@ export function App() {
         )}
       </main>
 
+      <QuickShelfMeasureSheet
+        open={quickMeasureOpen}
+        cabinets={data.cabinets}
+        cabinetShelves={data.cabinetShelves}
+        meta={data.meta}
+        connected={sync.connected}
+        onClose={() => setQuickMeasureOpen(false)}
+        onSaveShelf={(params) => client.saveCabinetShelfMeasure(params)}
+        onResetShelf={(params) => client.resetCabinetShelfMeasure(params)}
+      />
       <ShelfAuditWizard
         open={shelfAuditOpen}
         cabinets={data.cabinets}

@@ -24,6 +24,15 @@ import {
 } from "firebase/firestore";
 import type { StringOverrideRecord } from "../../shared/strings/engine.ts";
 import { sanitizeBookDisplayLayoutConfig } from "../../shared/torah/volumeAndCoverage.ts";
+import { parseSideWallMode } from "../../shared/torah/cabinetCapacity.ts";
+import {
+  buildCabinetShelfSyncId,
+  buildResetShelfPayload,
+  buildUnifiedShelfWritePayload,
+  normalizeShelfNumber,
+  parseShelfType,
+  type ShelfType,
+} from "../../shared/torah/shelfModel.ts";
 import {
   createSingleFlightHydrator,
   resolveEntitySyncPlan,
@@ -35,6 +44,7 @@ import type {
   BorrowerDoc,
   CabinetDoc,
   LibraryMetaDoc,
+  UnifiedShelfDoc,
   LoanDoc,
   MobileConnectionConfig,
   RelaySentItem,
@@ -48,12 +58,14 @@ const RELAY_HISTORY_KEY = "otzar_mobile_relay_history_v1";
 
 export interface MobileLibraryCache {
   cabinets: Record<string, CabinetDoc>;
+  cabinet_shelves: Record<string, UnifiedShelfDoc>;
   books: Record<string, BookDoc>;
   borrowers: Record<string, BorrowerDoc>;
   loans: Record<string, LoanDoc>;
   meta: LibraryMetaDoc;
   cursors: {
     cabinet: string;
+    cabinet_shelf: string;
     borrower: string;
     book: string;
     loan: string;
@@ -66,11 +78,12 @@ export interface MobileLibraryCache {
 function defaultCache(): MobileLibraryCache {
   return {
     cabinets: {},
+    cabinet_shelves: {},
     books: {},
     borrowers: {},
     loans: {},
     meta: { library_name: "אוצר ספרים", default_loan_days: 14 },
-    cursors: { cabinet: "", borrower: "", book: "", loan: "" },
+    cursors: { cabinet: "", cabinet_shelf: "", borrower: "", book: "", loan: "" },
     lastSyncAt: null,
     lastFullReconcileAt: null,
     reconcileVersion: 0,
@@ -116,11 +129,18 @@ export function loadMobileCache(): MobileLibraryCache {
     const parsed = JSON.parse(raw) as Partial<MobileLibraryCache>;
     return {
       cabinets: parsed.cabinets || {},
+      cabinet_shelves: parsed.cabinet_shelves || {},
       books: parsed.books || {},
       borrowers: parsed.borrowers || {},
       loans: parsed.loans || {},
       meta: parsed.meta || { library_name: "אוצר ספרים", default_loan_days: 14 },
-      cursors: parsed.cursors || { cabinet: "", borrower: "", book: "", loan: "" },
+      cursors: {
+        cabinet: parsed.cursors?.cabinet || "",
+        cabinet_shelf: parsed.cursors?.cabinet_shelf || "",
+        borrower: parsed.cursors?.borrower || "",
+        book: parsed.cursors?.book || "",
+        loan: parsed.cursors?.loan || "",
+      },
       lastSyncAt: parsed.lastSyncAt || null,
       lastFullReconcileAt: parsed.lastFullReconcileAt || null,
       reconcileVersion: typeof parsed.reconcileVersion === "number" ? parsed.reconcileVersion : 0,
@@ -142,14 +162,21 @@ export function saveMobileCache(cache: MobileLibraryCache): void {
 
 export async function loadMobileCacheAsync(): Promise<MobileLibraryCache | null> {
   const fromIdb = await idbGet<Partial<MobileLibraryCache>>(CACHE_STORAGE_KEY);
-  if (fromIdb && (fromIdb.books || fromIdb.cabinets)) {
+  if (fromIdb && (fromIdb.books || fromIdb.cabinets || fromIdb.cabinet_shelves)) {
     return {
       cabinets: fromIdb.cabinets || {},
+      cabinet_shelves: fromIdb.cabinet_shelves || {},
       books: fromIdb.books || {},
       borrowers: fromIdb.borrowers || {},
       loans: fromIdb.loans || {},
       meta: fromIdb.meta || { library_name: "אוצר ספרים", default_loan_days: 14 },
-      cursors: fromIdb.cursors || { cabinet: "", borrower: "", book: "", loan: "" },
+      cursors: {
+        cabinet: fromIdb.cursors?.cabinet || "",
+        cabinet_shelf: fromIdb.cursors?.cabinet_shelf || "",
+        borrower: fromIdb.cursors?.borrower || "",
+        book: fromIdb.cursors?.book || "",
+        loan: fromIdb.cursors?.loan || "",
+      },
       lastSyncAt: fromIdb.lastSyncAt || null,
       lastFullReconcileAt: fromIdb.lastFullReconcileAt || null,
       reconcileVersion: typeof fromIdb.reconcileVersion === "number" ? fromIdb.reconcileVersion : 0,
@@ -248,6 +275,9 @@ export class MobileOtzarClient {
     const cabinets = Object.values(this.cache.cabinets)
       .filter((c) => !c.deleted_at)
       .sort((a, b) => a.code.localeCompare(b.code, "he"));
+    const cabinetShelves = Object.values(this.cache.cabinet_shelves || {})
+      .filter((s) => !s.deleted_at)
+      .sort((a, b) => a.shelf_number - b.shelf_number);
     const books = Object.values(this.cache.books)
       .filter((b) => !b.deleted_at)
       .sort((a, b) => a.title.localeCompare(b.title, "he"));
@@ -259,6 +289,7 @@ export class MobileOtzarClient {
       .sort((a, b) => (b.loan_date || "").localeCompare(a.loan_date || ""));
     return {
       cabinets,
+      cabinetShelves,
       books,
       borrowers,
       loans,
@@ -350,7 +381,7 @@ export class MobileOtzarClient {
     await this.pullAllDeltas({ fullReconcile: false });
   }
 
-  private applyDoc(entity: "cabinet" | "borrower" | "book" | "loan", id: string, raw: Record<string, unknown>) {
+  private applyDoc(entity: MobileSyncEntity, id: string, raw: Record<string, unknown>) {
     const syncId = String(raw.sync_id || id);
     const updatedAt = String(raw.updated_at || "");
     const deletedAt = raw.deleted_at ? String(raw.deleted_at) : null;
@@ -371,10 +402,29 @@ export class MobileOtzarClient {
         wall_thickness_cm: raw.wall_thickness_cm != null ? Number(raw.wall_thickness_cm) : null,
         shelf_thickness_cm: raw.shelf_thickness_cm != null ? Number(raw.shelf_thickness_cm) : null,
         internal_dividers: raw.internal_dividers != null ? Number(raw.internal_dividers) : 0,
+        left_wall_mode: parseSideWallMode(raw.left_wall_mode),
+        right_wall_mode: parseSideWallMode(raw.right_wall_mode),
         shelf_widths_json: raw.shelf_widths_json ? String(raw.shelf_widths_json) : "{}",
         rotation: Number(raw.rotation) || 0,
         lock_position: raw.lock_position === true || raw.lock_position === "true" || Number(raw.lock_position) === 1 ? 1 : 0,
         lock_dimensions: raw.lock_dimensions === true || raw.lock_dimensions === "true" || Number(raw.lock_dimensions) === 1 ? 1 : 0,
+        updated_at: updatedAt,
+        deleted_at: deletedAt,
+      };
+    } else if (entity === "cabinet_shelf") {
+      if (!this.cache.cabinet_shelves) this.cache.cabinet_shelves = {};
+      const existing = this.cache.cabinet_shelves[syncId];
+      if (existing && String(existing.updated_at || "") > updatedAt) return;
+      this.cache.cabinet_shelves[syncId] = {
+        sync_id: syncId,
+        cabinet_sync_id: String(raw.cabinet_sync_id || existing?.cabinet_sync_id || ""),
+        cabinet_code: raw.cabinet_code ? String(raw.cabinet_code) : existing?.cabinet_code,
+        shelf_number: normalizeShelfNumber(raw.shelf_number ?? existing?.shelf_number ?? 1),
+        shelf_type: parseShelfType(raw.shelf_type ?? existing?.shelf_type),
+        width_cm: Math.max(1, Number(raw.width_cm ?? existing?.width_cm ?? 80) || 80),
+        standing_cm: Math.max(0, Number(raw.standing_cm ?? existing?.standing_cm ?? 0) || 0),
+        lying_cm: Math.max(0, Number(raw.lying_cm ?? existing?.lying_cm ?? 0) || 0),
+        measured_at: raw.measured_at ? String(raw.measured_at) : null,
         updated_at: updatedAt,
         deleted_at: deletedAt,
       };
@@ -443,6 +493,7 @@ export class MobileOtzarClient {
       lastSyncAt: this.cache.lastSyncAt,
       lastSmallReconcileAt: this.cache.lastFullReconcileAt,
       hasCachedCabinets: Object.keys(this.cache.cabinets).length > 0,
+      hasCachedCabinetShelves: Object.keys(this.cache.cabinet_shelves || {}).length > 0,
       hasCachedBooks: Object.keys(this.cache.books).length > 0,
       hasCachedBorrowers: Object.keys(this.cache.borrowers).length > 0,
       hasCachedLoans: Object.keys(this.cache.loans).length > 0,
@@ -487,6 +538,7 @@ export class MobileOtzarClient {
 
     const mapCols: Array<{ col: string; entity: MobileSyncEntity }> = [
       { col: "cabinets", entity: "cabinet" },
+      { col: "cabinet_shelves", entity: "cabinet_shelf" },
       { col: "borrowers", entity: "borrower" },
       { col: "books", entity: "book" },
       { col: "loans", entity: "loan" },
@@ -533,6 +585,8 @@ export class MobileOtzarClient {
         const map =
           entity === "cabinet"
             ? this.cache.cabinets
+            : entity === "cabinet_shelf"
+            ? (this.cache.cabinet_shelves ||= {})
             : entity === "borrower"
             ? this.cache.borrowers
             : entity === "book"
@@ -583,6 +637,7 @@ export class MobileOtzarClient {
 
     const entities: Array<{ col: string; entity: MobileSyncEntity }> = [
       { col: "cabinets", entity: "cabinet" },
+      { col: "cabinet_shelves", entity: "cabinet_shelf" },
       { col: "borrowers", entity: "borrower" },
       { col: "books", entity: "book" },
       { col: "loans", entity: "loan" },
@@ -1003,5 +1058,93 @@ export class MobileOtzarClient {
     await batch.commit();
     saveMobileCache(this.cache);
     this.onChange();
+  }
+
+  public async saveCabinetShelfMeasure(params: {
+    cabinetSyncId: string;
+    cabinetCode?: string;
+    shelfNumber: number;
+    shelfType: ShelfType;
+    widthCm: number;
+    freeCm?: number | null;
+    directStandingCm?: number | null;
+    lyingCm: number;
+  }): Promise<UnifiedShelfDoc> {
+    await this.ensureCacheHydrated();
+    if (!this.firestore) throw new Error("Firebase אינו מחובר");
+    if (!this.cache.cabinet_shelves) this.cache.cabinet_shelves = {};
+
+    const shelfNum = normalizeShelfNumber(params.shelfNumber);
+    const existing = Object.values(this.cache.cabinet_shelves).find(
+      (s) => !s.deleted_at && s.cabinet_sync_id === params.cabinetSyncId && s.shelf_number === shelfNum
+    );
+
+    const payload = buildUnifiedShelfWritePayload({
+      cabinetSyncId: params.cabinetSyncId,
+      cabinetCode: params.cabinetCode,
+      shelfNumber: shelfNum,
+      shelfType: params.shelfType,
+      widthCm: params.widthCm,
+      freeCm: params.freeCm,
+      directStandingCm: params.directStandingCm,
+      lyingCm: params.lyingCm,
+    });
+    payload.sync_id = existing?.sync_id || buildCabinetShelfSyncId(params.cabinetSyncId, shelfNum);
+
+    await setDoc(
+      doc(this.firestore, "cabinet_shelves", payload.sync_id),
+      {
+        ...payload,
+        source_device: this.deviceId,
+      },
+      { merge: true }
+    );
+
+    this.cache.cabinet_shelves[payload.sync_id] = payload;
+    this.cache.lastSyncAt = payload.updated_at;
+    saveMobileCache(this.cache);
+    this.onChange();
+    return payload;
+  }
+
+  public async resetCabinetShelfMeasure(params: {
+    cabinetSyncId: string;
+    cabinetCode?: string;
+    shelfNumber: number;
+    widthCm: number;
+    shelfType?: ShelfType;
+  }): Promise<UnifiedShelfDoc> {
+    await this.ensureCacheHydrated();
+    if (!this.firestore) throw new Error("Firebase אינו מחובר");
+    if (!this.cache.cabinet_shelves) this.cache.cabinet_shelves = {};
+
+    const shelfNum = normalizeShelfNumber(params.shelfNumber);
+    const existing = Object.values(this.cache.cabinet_shelves).find(
+      (s) => !s.deleted_at && s.cabinet_sync_id === params.cabinetSyncId && s.shelf_number === shelfNum
+    );
+
+    const payload = buildResetShelfPayload({
+      cabinetSyncId: params.cabinetSyncId,
+      cabinetCode: params.cabinetCode,
+      shelfNumber: shelfNum,
+      widthCm: params.widthCm,
+      shelfType: params.shelfType ?? existing?.shelf_type,
+    });
+    payload.sync_id = existing?.sync_id || buildCabinetShelfSyncId(params.cabinetSyncId, shelfNum);
+
+    await setDoc(
+      doc(this.firestore, "cabinet_shelves", payload.sync_id),
+      {
+        ...payload,
+        source_device: this.deviceId,
+      },
+      { merge: true }
+    );
+
+    this.cache.cabinet_shelves[payload.sync_id] = payload;
+    this.cache.lastSyncAt = payload.updated_at;
+    saveMobileCache(this.cache);
+    this.onChange();
+    return payload;
   }
 }

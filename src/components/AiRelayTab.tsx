@@ -40,6 +40,7 @@ interface AiRelayTabProps {
     onPickedUp?: (relayId: string) => void;
   }) => Promise<string>;
   onOpenShelfAudit?: () => void;
+  onOpenQuickMeasure?: () => void;
 }
 
 interface ExistingSetOption {
@@ -131,6 +132,7 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
   connected,
   onSendRelay,
   onOpenShelfAudit,
+  onOpenQuickMeasure,
 }) => {
   const initialSticky = useMemo(() => loadStickyState(), []);
 
@@ -600,18 +602,30 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
   return (
     <div className="space-y-4">
       <div className="rounded-2xl border border-[var(--otzar-border)] bg-[var(--otzar-surface)] p-3.5 text-sm">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="font-bold text-[var(--otzar-text)]">שידור ישיר לקטלוג AI במחשב</p>
-          {onOpenShelfAudit && (
-            <button
-              type="button"
-              onClick={onOpenShelfAudit}
-              className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--otzar-accent)]/60 bg-[var(--otzar-accent-soft)] px-2.5 text-xs font-bold text-[var(--otzar-accent)] active:scale-95"
-            >
-              <Ruler className="h-3.5 w-3.5" />
-              <span>בדיקת מדף וצילום</span>
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {onOpenQuickMeasure && (
+              <button
+                type="button"
+                onClick={onOpenQuickMeasure}
+                className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl bg-[var(--otzar-accent)] px-2.5 text-xs font-bold text-white active:scale-95"
+              >
+                <Ruler className="h-3.5 w-3.5" />
+                <span>מדידת מדף מהירה</span>
+              </button>
+            )}
+            {onOpenShelfAudit && (
+              <button
+                type="button"
+                onClick={onOpenShelfAudit}
+                className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--otzar-accent)]/60 bg-[var(--otzar-accent-soft)] px-2.5 text-xs font-bold text-[var(--otzar-accent)] active:scale-95"
+              >
+                <Ruler className="h-3.5 w-3.5" />
+                <span>בדיקת מדף וצילום</span>
+              </button>
+            )}
+          </div>
         </div>
         <p className="mt-1 text-xs leading-relaxed text-[var(--otzar-text-muted)]">
           צלם מדף ספרים או כריכה. המערכת דוחסת את התמונות אוטומטית ומשדרת למחשב הישיבה להרצת זיהוי השמות והוצאת הברקודים.

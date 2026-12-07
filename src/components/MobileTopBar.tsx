@@ -1,6 +1,6 @@
 import React from "react";
 import { useStrings } from "../lib/stringsContext.tsx";
-import { RefreshCw, Wifi, WifiOff, Cloud, Bug } from "lucide-react";
+import { RefreshCw, Wifi, WifiOff, Bug } from "lucide-react";
 import type { SyncSnapshot } from "../types.ts";
 
 interface MobileTopBarProps {
@@ -37,9 +37,7 @@ export const MobileTopBar: React.FC<MobileTopBarProps> = ({
     <header className="sticky top-0 z-30 border-b border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]/95 backdrop-blur-md pt-safe">
       <div className="mx-auto flex h-[52px] max-w-5xl items-center justify-between px-3 sm:px-5">
         <div className="flex min-w-0 items-center gap-2.5">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--otzar-accent-soft)] text-[var(--otzar-accent)]">
-            <Cloud className="h-5 w-5" />
-          </div>
+<img src="/logo.png" alt="אוצר ספרים" className="h-9 w-9 shrink-0 rounded-xl object-contain" />
           <div className="min-w-0">
             <h1 className="truncate text-base font-bold leading-tight text-[var(--otzar-text)]">
               {libraryName || t("common.appName")}

@@ -661,14 +661,23 @@ if (fs.existsSync(stringsPath)) {
 
 if (fs.existsSync(iconSrc)) {
   const resDir = path.join(androidDir, "app", "src", "main", "res");
+  const fgSrc = path.join(rootDir, "assets", "icon-foreground.png");
+  const effectiveFg = fs.existsSync(fgSrc) ? fgSrc : iconSrc;
   const mipmapDirs = ["mipmap-mdpi", "mipmap-hdpi", "mipmap-xhdpi", "mipmap-xxhdpi", "mipmap-xxxhdpi"];
   for (const dirName of mipmapDirs) {
     const targetDir = path.join(resDir, dirName);
     if (fs.existsSync(targetDir)) {
       fs.copyFileSync(iconSrc, path.join(targetDir, "ic_launcher.png"));
       fs.copyFileSync(iconSrc, path.join(targetDir, "ic_launcher_round.png"));
-      fs.copyFileSync(iconSrc, path.join(targetDir, "ic_launcher_foreground.png"));
+      fs.copyFileSync(effectiveFg, path.join(targetDir, "ic_launcher_foreground.png"));
     }
   }
-  console.log("[prepare-android] Copied Otzar Sefarim launcher icons.");
+  const valuesDir = path.join(resDir, "values");
+  fs.mkdirSync(valuesDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(valuesDir, "ic_launcher_background.xml"),
+    `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#FFF9F2</color>\n</resources>\n`,
+    "utf8"
+  );
+  console.log("[prepare-android] Copied Otzar Sefarim launcher & adaptive foreground icons.");
 }

@@ -460,16 +460,20 @@ export function App() {
           />
         )}
 
-        {activeTab === "relay" && (
+        <div className={activeTab === "relay" ? "block" : "hidden"}>
           <AiRelayTab
             cabinets={data.cabinets}
+            cabinetShelves={data.cabinetShelves}
             books={data.books}
+            meta={data.meta}
             connected={sync.connected}
             onSendRelay={(params) => client.sendRelayPhotos(params)}
+            onSaveShelf={(params) => client.saveCabinetShelfMeasure(params)}
+            onResetShelf={(params) => client.resetCabinetShelfMeasure(params)}
             onOpenShelfAudit={() => setShelfAuditOpen(true)}
             onOpenQuickMeasure={() => setQuickMeasureOpen(true)}
           />
-        )}
+        </div>
 
         {activeTab === "settings" && (
           <ConnectionTab

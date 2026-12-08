@@ -8,24 +8,36 @@ import {
   Trash2,
   CheckCircle2,
   AlertTriangle,
-  Minus,
-  Plus,
   Star,
   BookCopy,
-  Ruler,
   Layers,
   RotateCcw,
   RotateCw,
   Search,
   X,
 } from "lucide-react";
-import type { BookDoc, CabinetDoc, RelaySentItem } from "../types.ts";
+import type { BookDoc, CabinetDoc, LibraryMetaDoc, RelaySentItem, UnifiedShelfDoc } from "../types.ts";
+import type { ShelfType } from "../../shared/torah/shelfModel.ts";
+import { resolveContinueSetMetadataOnly } from "../../shared/torah/continueSetLocation.ts";
 import { compressImageDataUrl, compressBatchForRelay, type CompressedCapture } from "../lib/imageCompress.ts";
 import { loadRelayHistory, saveRelayHistory } from "../lib/mobileFirebase.ts";
+import {
+  computeNextShelfTarget,
+  formatRelayShelfLabel,
+  loadPersistedRelaySession,
+  sanitizeRelaySessionWithCabinets,
+  savePersistedRelaySession,
+  type RelayWorkflowStep,
+} from "./relay/relaySessionStorage.ts";
+import { AiRelayShelfSelectStep } from "./relay/AiRelayShelfSelectStep.tsx";
+import { AiRelayMeasureStep } from "./relay/AiRelayMeasureStep.tsx";
+import { LockedShelfTopBar } from "./relay/LockedShelfTopBar.tsx";
 
 interface AiRelayTabProps {
   cabinets: CabinetDoc[];
+  cabinetShelves: UnifiedShelfDoc[];
   books: BookDoc[];
+  meta: LibraryMetaDoc;
   connected: boolean;
   onSendRelay: (params: {
     mainBase64: string;
@@ -39,6 +51,23 @@ interface AiRelayTabProps {
     titleImagesCount?: number;
     onPickedUp?: (relayId: string) => void;
   }) => Promise<string>;
+  onSaveShelf: (params: {
+    cabinetSyncId: string;
+    cabinetCode?: string;
+    shelfNumber: number;
+    shelfType: ShelfType;
+    widthCm: number;
+    freeCm?: number | null;
+    directStandingCm?: number | null;
+    lyingCm: number;
+  }) => Promise<UnifiedShelfDoc>;
+  onResetShelf: (params: {
+    cabinetSyncId: string;
+    cabinetCode?: string;
+    shelfNumber: number;
+    widthCm: number;
+    shelfType?: ShelfType;
+  }) => Promise<UnifiedShelfDoc>;
   onOpenShelfAudit?: () => void;
   onOpenQuickMeasure?: () => void;
 }
@@ -53,69 +82,7 @@ interface ExistingSetOption {
   updatedAt: string;
 }
 
-const STICKY_STORAGE_KEY = "otzar_mobile_sticky_set_v1";
-
-interface PersistedStickyState {
-  captureMode?: "standard" | "shelf-set";
-  stickySetEnabled?: boolean;
-  stickyBatchId?: string;
-  stickyBatchCount?: number;
-  presetSetName?: string;
-  presetSetNameCodes?: number[];
-  cabinetSyncId?: string;
-  cabinetSyncIdCodes?: number[];
-  shelfNumber?: number;
-  useShelf?: boolean;
-}
-
-function encodeTextCodes(str: string): number[] {
-  const out: number[] = [];
-  for (const ch of str.slice(0, 200)) {
-    const cp = ch.codePointAt(0);
-    if (cp !== undefined && cp >= 0x20 && cp <= 0x10ffff) out.push(cp);
-  }
-  return out;
-}
-
-function decodeTextCodes(codes: unknown): string {
-  if (!Array.isArray(codes)) return "";
-  const valid: number[] = [];
-  for (const item of codes.slice(0, 200)) {
-    const n = Number(item);
-    if (Number.isInteger(n) && n >= 0x20 && n <= 0x10ffff) valid.push(n);
-  }
-  return String.fromCodePoint(...valid);
-}
-
-function loadStickyState(): PersistedStickyState {
-  try {
-    const raw = localStorage.getItem(STICKY_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object") return {};
-    const src = parsed as Record<string, unknown>;
-    const batchNum = Number(src.stickyBatchCount);
-    const shelfNum = Number(src.shelfNumber);
-    const decodedName = Array.isArray(src.presetSetNameCodes)
-      ? decodeTextCodes(src.presetSetNameCodes)
-      : (typeof src.presetSetName === "string" ? src.presetSetName.slice(0, 200) : "");
-    const decodedCabinetId = Array.isArray(src.cabinetSyncIdCodes)
-      ? decodeTextCodes(src.cabinetSyncIdCodes).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64)
-      : (typeof src.cabinetSyncId === "string" ? src.cabinetSyncId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) : "");
-    return {
-      captureMode: src.captureMode === "shelf-set" ? "shelf-set" : "standard",
-      stickySetEnabled: Boolean(src.stickySetEnabled),
-      stickyBatchId: typeof src.stickyBatchId === "string" ? src.stickyBatchId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) : undefined,
-      stickyBatchCount: Number.isFinite(batchNum) ? Math.max(0, Math.floor(batchNum)) : 0,
-      presetSetName: decodedName,
-      cabinetSyncId: decodedCabinetId,
-      shelfNumber: Number.isFinite(shelfNum) ? Math.max(1, Math.floor(shelfNum)) : 1,
-      useShelf: src.useShelf !== false,
-    };
-  } catch {
-    return {};
-  }
-}
+// Session persistence delegated to ./relay/relaySessionStorage.ts
 
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -128,30 +95,33 @@ function readFileAsDataUrl(file: File): Promise<string> {
 
 export const AiRelayTab: React.FC<AiRelayTabProps> = ({
   cabinets,
+  cabinetShelves,
   books,
+  meta,
   connected,
   onSendRelay,
+  onSaveShelf,
+  onResetShelf,
   onOpenShelfAudit,
   onOpenQuickMeasure,
 }) => {
-  const initialSticky = useMemo(() => loadStickyState(), []);
+  const initialSession = useMemo(() => loadPersistedRelaySession(), []);
 
-  const [captureMode, setCaptureMode] = useState<"standard" | "shelf-set">(
-    initialSticky.captureMode === "shelf-set" ? "shelf-set" : "standard"
+  const [workflowStep, setWorkflowStep] = useState<RelayWorkflowStep>(initialSession.workflowStep);
+  const [editMeasureFromCapture, setEditMeasureFromCapture] = useState<boolean>(
+    initialSession.editMeasureFromCapture
   );
+  const [captureMode, setCaptureMode] = useState<"standard" | "shelf-set">(initialSession.captureMode);
   const [photos, setPhotos] = useState<CompressedCapture[]>([]);
   const [multiPhotoMode, setMultiPhotoMode] = useState<"same_book" | "separate_volumes">("same_book");
   const [shelfTitlePhotos, setShelfTitlePhotos] = useState<CompressedCapture[]>([]);
   const [shelfSpinePhotos, setShelfSpinePhotos] = useState<CompressedCapture[]>([]);
-  const [stickySetEnabled, setStickySetEnabled] = useState<boolean>(Boolean(initialSticky.stickySetEnabled));
-  const [stickyBatchId, setStickyBatchId] = useState<string>(
-    () => initialSticky.stickyBatchId || `mobbatch_${Date.now()}`
-  );
-  const [stickyBatchCount, setStickyBatchCount] = useState<number>(Number(initialSticky.stickyBatchCount) || 0);
-  const [presetSetName, setPresetSetName] = useState<string>(initialSticky.presetSetName || "");
-  const [cabinetSyncId, setCabinetSyncId] = useState<string>(initialSticky.cabinetSyncId || "");
-  const [shelfNumber, setShelfNumber] = useState<number>(Math.max(1, Number(initialSticky.shelfNumber) || 1));
-  const [useShelf, setUseShelf] = useState<boolean>(initialSticky.useShelf !== false);
+  const [stickySetEnabled, setStickySetEnabled] = useState<boolean>(initialSession.stickySetEnabled);
+  const [stickyBatchId, setStickyBatchId] = useState<string>(initialSession.stickyBatchId);
+  const [stickyBatchCount, setStickyBatchCount] = useState<number>(initialSession.stickyBatchCount);
+  const [presetSetName, setPresetSetName] = useState<string>(initialSession.presetSetName);
+  const [cabinetSyncId, setCabinetSyncId] = useState<string>(initialSession.cabinetSyncId);
+  const [shelfNumber, setShelfNumber] = useState<number>(initialSession.shelfNumber);
 
   const [showExistingPicker, setShowExistingPicker] = useState(false);
   const [existingFilter, setExistingFilter] = useState("");
@@ -164,23 +134,66 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
   const activeCaptureSlotRef = useRef<"standard" | "shelf-title" | "shelf-spine">("standard");
 
+  // Validate persisted cabinet/shelf once cabinets finish hydrating
   useEffect(() => {
-    try {
-      const batchNum = Number(stickyBatchCount);
-      const shelfNum = Number(shelfNumber);
-      const payload: PersistedStickyState = {
-        captureMode: captureMode === "shelf-set" ? "shelf-set" : "standard",
-        stickySetEnabled: Boolean(stickySetEnabled),
-        stickyBatchId: String(stickyBatchId || "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64),
-        stickyBatchCount: Number.isFinite(batchNum) ? Math.max(0, Math.floor(batchNum)) : 0,
-        presetSetNameCodes: encodeTextCodes(presetSetName),
-        cabinetSyncIdCodes: encodeTextCodes(cabinetSyncId),
-        shelfNumber: Number.isFinite(shelfNum) ? Math.max(1, Math.floor(shelfNum)) : 1,
-        useShelf: Boolean(useShelf),
-      };
-      localStorage.setItem(STICKY_STORAGE_KEY, JSON.stringify(payload));
-    } catch {}
-  }, [captureMode, stickySetEnabled, stickyBatchId, stickyBatchCount, presetSetName, cabinetSyncId, shelfNumber, useShelf]);
+    if (cabinets.length === 0) return;
+    if (!cabinetSyncId) {
+      setCabinetSyncId(cabinets[0].sync_id);
+      if (workflowStep !== "select-shelf") {
+        setWorkflowStep("select-shelf");
+        setEditMeasureFromCapture(false);
+      }
+      return;
+    }
+    const { next, staleResetReason } = sanitizeRelaySessionWithCabinets(
+      {
+        workflowStep,
+        captureMode,
+        stickySetEnabled,
+        stickyBatchId,
+        stickyBatchCount,
+        presetSetName,
+        cabinetSyncId,
+        shelfNumber,
+        editMeasureFromCapture,
+      },
+      cabinets
+    );
+    if (staleResetReason) {
+      setWorkflowStep(next.workflowStep);
+      setCabinetSyncId(next.cabinetSyncId);
+      setShelfNumber(next.shelfNumber);
+      setEditMeasureFromCapture(false);
+      setFeedback({
+        type: "err",
+        text: "הארון או המדף השמורים מהסשן הקודם אינם קיימים עוד — אנא בחר מדף מחדש.",
+      });
+    }
+  }, [cabinets, cabinetSyncId, shelfNumber, workflowStep]);
+
+  useEffect(() => {
+    savePersistedRelaySession({
+      workflowStep,
+      captureMode,
+      stickySetEnabled,
+      stickyBatchId,
+      stickyBatchCount,
+      presetSetName,
+      cabinetSyncId,
+      shelfNumber,
+      editMeasureFromCapture,
+    });
+  }, [
+    workflowStep,
+    captureMode,
+    stickySetEnabled,
+    stickyBatchId,
+    stickyBatchCount,
+    presetSetName,
+    cabinetSyncId,
+    shelfNumber,
+    editMeasureFromCapture,
+  ]);
 
   const existingSets = useMemo<ExistingSetOption[]>(() => {
     const map = new Map<string, ExistingSetOption>();
@@ -228,20 +241,26 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
   }, [existingSets, presetSetName]);
 
   const selectedCabinet = cabinets.find((c) => c.sync_id === cabinetSyncId) || null;
-  const maxShelf = selectedCabinet?.shelves_count || 12;
+
+  const matchedSetLocationCheck = useMemo(() => {
+    if (!matchedExistingSet) return null;
+    return resolveContinueSetMetadataOnly({
+      currentCabinetId: selectedCabinet?.sync_id || null,
+      currentShelfNumber: shelfNumber,
+      existingSet: {
+        set_name: matchedExistingSet.setName,
+        cabinet_sync_id: matchedExistingSet.cabinetSyncId,
+        cabinet_code: matchedExistingSet.cabinetCode,
+        shelf_number: matchedExistingSet.shelfNumber,
+      },
+    });
+  }, [matchedExistingSet, selectedCabinet?.sync_id, shelfNumber]);
 
   const handleSelectExistingSet = (opt: ExistingSetOption) => {
     setPresetSetName(opt.setName);
     if (captureMode === "standard") {
       setStickySetEnabled(true);
       if (!stickyBatchId) setStickyBatchId(`mobbatch_${Date.now()}`);
-    }
-    if (opt.cabinetSyncId && cabinets.some((c) => c.sync_id === opt.cabinetSyncId)) {
-      setCabinetSyncId(opt.cabinetSyncId);
-      if (opt.shelfNumber) {
-        setUseShelf(true);
-        setShelfNumber(opt.shelfNumber);
-      }
     }
     setShowExistingPicker(false);
     setExistingFilter("");
@@ -384,7 +403,7 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
     setSending(true);
     setFeedback(null);
     const targetCabinetCode = selectedCabinet?.code || null;
-    const targetShelf = selectedCabinet && useShelf ? shelfNumber : null;
+    const targetShelf = selectedCabinet ? shelfNumber : null;
 
     try {
       // If user chose multiple photos and marked each as a separate volume in a set:
@@ -489,24 +508,22 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
           setStickyBatchCount((c) => c + 1);
         }
       }
-      try {
-        localStorage.setItem(
-          STICKY_STORAGE_KEY,
-          JSON.stringify({
-            captureMode,
-            stickySetEnabled,
-            stickyBatchId,
-            stickyBatchCount: !isShelf && stickySetEnabled ? stickyBatchCount + 1 : stickyBatchCount,
-            presetSetName,
-            cabinetSyncId,
-            shelfNumber,
-            useShelf,
-          })
-        );
-      } catch {}
+      savePersistedRelaySession({
+        workflowStep,
+        captureMode,
+        stickySetEnabled,
+        stickyBatchId,
+        stickyBatchCount: !isShelf && stickySetEnabled ? stickyBatchCount + 1 : stickyBatchCount,
+        presetSetName,
+        cabinetSyncId,
+        shelfNumber,
+        editMeasureFromCapture,
+      });
       const keptInfo: string[] = [];
       if (presetSetName.trim()) keptInfo.push(`סט "${presetSetName.trim()}"`);
-      if (selectedCabinet) keptInfo.push(`ארון ${selectedCabinet.code}${useShelf ? ` מדף ${shelfNumber}` : ""}`);
+      if (selectedCabinet) {
+        keptInfo.push(`ארון ${selectedCabinet.code} · ${formatRelayShelfLabel(shelfNumber, selectedCabinet.shelves_count)}`);
+      }
       const keptSuffix = keptInfo.length > 0 ? ` (${keptInfo.join(" · ")} נשמרו לצילום הבא)` : "";
       setFeedback({
         type: "ok",
@@ -547,6 +564,13 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
             </span>
           )}
         </div>
+        {matchedExistingSet &&
+          matchedSetLocationCheck?.locationDiffersFromActive &&
+          matchedSetLocationCheck.previousLocationLabel && (
+            <p className="rounded-xl border border-amber-300/70 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+              הערה: כרכי הסט הקודמים נמצאים ב{matchedSetLocationCheck.previousLocationLabel} — השליחה תישמר במדף הנעול הנוכחי.
+            </p>
+          )}
 
         {showExistingPicker && (
           <div className="space-y-2 rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] p-2.5">
@@ -599,38 +623,144 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
     );
   };
 
-  return (
-    <div className="space-y-4">
-      <div className="rounded-2xl border border-[var(--otzar-border)] bg-[var(--otzar-surface)] p-3.5 text-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="font-bold text-[var(--otzar-text)]">שידור ישיר לקטלוג AI במחשב</p>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {onOpenQuickMeasure && (
-              <button
-                type="button"
-                onClick={onOpenQuickMeasure}
-                className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl bg-[var(--otzar-accent)] px-2.5 text-xs font-bold text-white active:scale-95"
-              >
-                <Ruler className="h-3.5 w-3.5" />
-                <span>מדידת מדף מהירה</span>
-              </button>
+  const clearUnsentPhotos = () => {
+    setPhotos([]);
+    setShelfTitlePhotos([]);
+    setShelfSpinePhotos([]);
+  };
+
+  const unsentPhotoCount =
+    captureMode === "shelf-set" ? shelfTitlePhotos.length + shelfSpinePhotos.length : photos.length;
+
+  if (workflowStep === "select-shelf" || !selectedCabinet) {
+    return (
+      <div className="space-y-3">
+        {feedback && (
+          <div
+            className={`flex items-start gap-2 rounded-2xl border px-3.5 py-2.5 text-sm ${
+              feedback.type === "ok"
+                ? "border-emerald-300/70 bg-emerald-50 text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200"
+                : "border-rose-300/70 bg-rose-50 text-rose-950 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-200"
+            }`}
+          >
+            {feedback.type === "ok" ? (
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+            ) : (
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
             )}
-            {onOpenShelfAudit && (
-              <button
-                type="button"
-                onClick={onOpenShelfAudit}
-                className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--otzar-accent)]/60 bg-[var(--otzar-accent-soft)] px-2.5 text-xs font-bold text-[var(--otzar-accent)] active:scale-95"
-              >
-                <Ruler className="h-3.5 w-3.5" />
-                <span>בדיקת מדף וצילום</span>
-              </button>
-            )}
+            <span>{feedback.text}</span>
           </div>
-        </div>
-        <p className="mt-1 text-xs leading-relaxed text-[var(--otzar-text-muted)]">
-          צלם מדף ספרים או כריכה. המערכת דוחסת את התמונות אוטומטית ומשדרת למחשב הישיבה להרצת זיהוי השמות והוצאת הברקודים.
-        </p>
+        )}
+        <AiRelayShelfSelectStep
+          cabinets={cabinets}
+          cabinetShelves={cabinetShelves}
+          cabinetSyncId={selectedCabinet?.sync_id || cabinetSyncId}
+          shelfNumber={shelfNumber}
+          onSelectCabinet={(nextId) => {
+            setCabinetSyncId(nextId);
+            setShelfNumber(1);
+            setFeedback(null);
+          }}
+          onSelectShelf={(nextShelf) => {
+            setShelfNumber(nextShelf);
+            setFeedback(null);
+          }}
+          onProceedToMeasure={() => {
+            if (!selectedCabinet && cabinets[0]) {
+              setCabinetSyncId(cabinets[0].sync_id);
+            }
+            setEditMeasureFromCapture(false);
+            setFeedback(null);
+            setWorkflowStep("measure-shelf");
+          }}
+          onSkipToCapture={() => {
+            if (!selectedCabinet && cabinets[0]) {
+              setCabinetSyncId(cabinets[0].sync_id);
+            }
+            setEditMeasureFromCapture(false);
+            setFeedback(null);
+            setWorkflowStep("capture");
+          }}
+          onOpenQuickMeasure={onOpenQuickMeasure}
+          onOpenShelfAudit={onOpenShelfAudit}
+        />
       </div>
+    );
+  }
+
+  if (workflowStep === "measure-shelf") {
+    return (
+      <AiRelayMeasureStep
+        cabinet={selectedCabinet}
+        shelfNumber={shelfNumber}
+        cabinetShelves={cabinetShelves}
+        meta={meta}
+        connected={connected}
+        editFromCapture={editMeasureFromCapture}
+        onChangeShelf={() => {
+          setEditMeasureFromCapture(false);
+          setFeedback(null);
+          setWorkflowStep("select-shelf");
+        }}
+        onSkipToCapture={() => {
+          setEditMeasureFromCapture(false);
+          setFeedback(null);
+          setWorkflowStep("capture");
+        }}
+        onSavedAndContinue={(info) => {
+          setEditMeasureFromCapture(false);
+          setWorkflowStep("capture");
+          setFeedback({
+            type: "ok",
+            text: `מדידת ${formatRelayShelfLabel(info.shelfNumber, info.cabinet.shelves_count)} בארון ${info.cabinet.code} נשמרה (${info.totalCm} ס״מ) — מוכן לצילום.`,
+          });
+        }}
+        onSaveShelf={onSaveShelf}
+        onResetShelf={onResetShelf}
+      />
+    );
+  }
+
+  return (
+    <div className="space-y-3.5">
+      <LockedShelfTopBar
+        cabinet={selectedCabinet}
+        shelfNumber={shelfNumber}
+        cabinetShelves={cabinetShelves}
+        unsentPhotoCount={unsentPhotoCount}
+        onEditMeasure={() => {
+          setEditMeasureFromCapture(true);
+          setFeedback(null);
+          setWorkflowStep("measure-shelf");
+        }}
+        onClearUnsentPhotos={clearUnsentPhotos}
+        onFinishOrChangeShelf={() => {
+          setEditMeasureFromCapture(false);
+          setFeedback(null);
+          setWorkflowStep("select-shelf");
+        }}
+        onNextShelf={() => {
+          const target = computeNextShelfTarget(shelfNumber, selectedCabinet.shelves_count);
+          setEditMeasureFromCapture(false);
+          if (target.reachedCabinetEnd) {
+            setShelfNumber(1);
+            setWorkflowStep("select-shelf");
+            setFeedback({
+              type: "ok",
+              text: `סיימת את כל המדפים והגג בארון ${selectedCabinet.code} — בחר מדף או ארון חדש.`,
+            });
+          } else {
+            setShelfNumber(target.nextShelf);
+            setWorkflowStep("measure-shelf");
+            setFeedback({
+              type: "ok",
+              text: target.isRoof
+                ? `עברת אל גג הארון (${selectedCabinet.code}) — מדוד או דלג לצילום.`
+                : `עברת למדף ${target.nextShelf} בארון ${selectedCabinet.code} — מדוד או דלג לצילום.`,
+            });
+          }
+        }}
+      />
 
       {/* Hidden web file fallbacks */}
       <input
@@ -785,23 +915,18 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
             )}
           </div>
           {renderExistingSetPicker()}
-          {(presetSetName.trim() || cabinetSyncId) && (
+          {presetSetName.trim() && (
             <div className="flex items-center justify-between gap-2 pt-1 border-t border-[var(--otzar-border-muted)]">
               <span className="text-[11px] text-[var(--otzar-text-muted)]">
-                הסט והמיקום יישארו מסומנים גם לאחר השליחה
+                שם הסט יישמר לצילומים הבאים במדף הנעול
               </span>
               <button
                 type="button"
-                onClick={() => {
-                  setPresetSetName("");
-                  setCabinetSyncId("");
-                  setShelfNumber(1);
-                  setUseShelf(true);
-                }}
+                onClick={() => setPresetSetName("")}
                 className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 px-2.5 text-xs font-bold text-rose-700 dark:text-rose-300"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                <span>נקה סט ומיקום</span>
+                <span>נקה שם סט</span>
               </button>
             </div>
           )}
@@ -1079,69 +1204,8 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
         </section>
         )}
 
-        {/* Location & Send */}
+        {/* Send & History (Locked shelf injected automatically) */}
         <section className="space-y-3 rounded-2xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] p-3.5">
-          <h2 className="text-sm font-bold text-[var(--otzar-text)]">שיוך ברירת מחדל לספרים שייזוהו (אופציונלי)</h2>
-
-          <div className="space-y-2">
-            <label htmlFor="ai-relay-cabinet-select" className="block text-xs font-medium text-[var(--otzar-text-muted)]">ארון יעד</label>
-            <select
-              id="ai-relay-cabinet-select"
-              value={cabinetSyncId}
-              onChange={(e) => {
-                const matched = cabinets.find((c) => c.sync_id === e.target.value);
-                setCabinetSyncId(matched ? matched.sync_id : "");
-                setShelfNumber(1);
-              }}
-              className="min-h-[44px] w-full rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] px-3 text-sm text-[var(--otzar-text)] outline-none focus:border-[var(--otzar-accent)]"
-            >
-              <option value="">ללא שיוך ארון (קביעה במחשב)</option>
-              {cabinets.map((c) => (
-                <option key={c.sync_id} value={c.sync_id}>
-                  ארון {c.code}
-                  {c.main_subject ? ` — ${c.main_subject}` : ""}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {selectedCabinet && (
-            <div className="flex items-center justify-between rounded-xl bg-[var(--otzar-surface-alt)] px-3 py-2">
-              <label className="flex items-center gap-2 text-sm font-medium text-[var(--otzar-text)]">
-                <input
-                  type="checkbox"
-                  checked={useShelf}
-                  onChange={(e) => setUseShelf(e.target.checked)}
-                  className="h-4 w-4 accent-[var(--otzar-accent)]"
-                />
-                <span>מספר מדף:</span>
-              </label>
-
-              {useShelf && (
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShelfNumber((s) => Math.max(1, s - 1))}
-                    aria-label="הקטן מספר מדף"
-                    className="flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-[var(--otzar-text)] active:scale-95"
-                  >
-                    <Minus className="h-4 w-4" />
-                  </button>
-                  <span className="min-w-[28px] text-center text-base font-bold tabular-nums">
-                    {shelfNumber}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShelfNumber((s) => Math.min(maxShelf, s + 1))}
-                    aria-label="הגדל מספר מדף"
-                    className="flex h-11 w-11 items-center justify-center rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-[var(--otzar-text)] active:scale-95"
-                  >
-                    <Plus className="h-4 w-4" />
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
 
           <button
             type="button"

@@ -23,6 +23,12 @@ import {
   type Unsubscribe,
 } from "firebase/firestore";
 import type { StringOverrideRecord } from "../../shared/strings/engine.ts";
+import { sendRelayPhotosWithReliability } from "./relaySendReliable.ts";
+import {
+  loadRelayHistoryFromStorage,
+  markRelayHistoryPickedUp,
+  saveRelayHistoryToStorage,
+} from "./relayHistoryStore.ts";
 import { sanitizeBookDisplayLayoutConfig } from "../../shared/torah/volumeAndCoverage.ts";
 import { parseSideWallMode } from "../../shared/torah/cabinetCapacity.ts";
 import {
@@ -150,14 +156,61 @@ export function loadMobileCache(): MobileLibraryCache {
   }
 }
 
-export function saveMobileCache(cache: MobileLibraryCache): void {
-  void idbSet(CACHE_STORAGE_KEY, cache);
+const CACHE_SAVE_DEBOUNCE_MS = 600;
+let pendingCacheToSave: MobileLibraryCache | null = null;
+let cacheSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let lifecycleFlushHooksInstalled = false;
+
+export function cancelPendingMobileCacheSave(): void {
+  pendingCacheToSave = null;
+  if (cacheSaveTimer !== null) {
+    clearTimeout(cacheSaveTimer);
+    cacheSaveTimer = null;
+  }
+}
+
+export function flushMobileCacheSave(): void {
+  if (cacheSaveTimer !== null) {
+    clearTimeout(cacheSaveTimer);
+    cacheSaveTimer = null;
+  }
+  const toSave = pendingCacheToSave;
+  pendingCacheToSave = null;
+  if (!toSave) return;
+  void idbSet(CACHE_STORAGE_KEY, toSave);
   try {
-    // Clean legacy localStorage cache to avoid quota errors
     if (localStorage.getItem(CACHE_STORAGE_KEY)) {
       localStorage.removeItem(CACHE_STORAGE_KEY);
     }
   } catch {}
+}
+
+function ensureLifecycleFlushHooks(): void {
+  if (lifecycleFlushHooksInstalled) return;
+  lifecycleFlushHooksInstalled = true;
+  if (typeof window !== "undefined") {
+    window.addEventListener("pagehide", () => {
+      flushMobileCacheSave();
+    });
+  }
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") {
+        flushMobileCacheSave();
+      }
+    });
+  }
+}
+
+export function saveMobileCache(cache: MobileLibraryCache): void {
+  ensureLifecycleFlushHooks();
+  pendingCacheToSave = cache;
+  if (cacheSaveTimer !== null) {
+    clearTimeout(cacheSaveTimer);
+  }
+  cacheSaveTimer = setTimeout(() => {
+    flushMobileCacheSave();
+  }, CACHE_SAVE_DEBOUNCE_MS);
 }
 
 export async function loadMobileCacheAsync(): Promise<MobileLibraryCache | null> {
@@ -193,20 +246,11 @@ export async function loadMobileCacheAsync(): Promise<MobileLibraryCache | null>
 }
 
 export function loadRelayHistory(): RelaySentItem[] {
-  try {
-    const raw = localStorage.getItem(RELAY_HISTORY_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  return loadRelayHistoryFromStorage();
 }
 
 export function saveRelayHistory(items: RelaySentItem[]): void {
-  try {
-    localStorage.setItem(RELAY_HISTORY_KEY, JSON.stringify(items.slice(0, 20)));
-  } catch {}
+  saveRelayHistoryToStorage(items);
 }
 
 export function formatFirebaseErrorHe(err: unknown): string {
@@ -250,10 +294,44 @@ export class MobileOtzarClient {
   private onChange: () => void;
   private onStringsChange?: (records: Record<string, StringOverrideRecord>) => void;
 
+  private entityVersions: Record<MobileSyncEntity, number> = {
+    cabinet: 0,
+    cabinet_shelf: 0,
+    book: 0,
+    borrower: 0,
+    loan: 0,
+  };
+  private sortedDataMemo: {
+    cabinet: { version: number; items: CabinetDoc[] };
+    cabinet_shelf: { version: number; items: UnifiedShelfDoc[] };
+    book: { version: number; items: BookDoc[] };
+    borrower: { version: number; items: BorrowerDoc[] };
+    loan: { version: number; items: LoanDoc[] };
+  } = {
+    cabinet: { version: -1, items: [] },
+    cabinet_shelf: { version: -1, items: [] },
+    book: { version: -1, items: [] },
+    borrower: { version: -1, items: [] },
+    loan: { version: -1, items: [] },
+  };
+
+  private bumpEntityVersion(entity?: MobileSyncEntity): void {
+    if (entity) {
+      this.entityVersions[entity] += 1;
+      return;
+    }
+    this.entityVersions.cabinet += 1;
+    this.entityVersions.cabinet_shelf += 1;
+    this.entityVersions.book += 1;
+    this.entityVersions.borrower += 1;
+    this.entityVersions.loan += 1;
+  }
+
   private hydrator = createSingleFlightHydrator<MobileLibraryCache>(
     () => loadMobileCacheAsync(),
     (stored) => {
       this.cache = stored;
+      this.bumpEntityVersion();
       this.snapshot.lastSyncAt = stored.lastSyncAt;
       this.onChange();
     }
@@ -272,32 +350,58 @@ export class MobileOtzarClient {
   }
 
   public getData() {
-    const cabinets = Object.values(this.cache.cabinets)
-      .filter((c) => !c.deleted_at)
-      .sort((a, b) => a.code.localeCompare(b.code, "he"));
-    const cabinetShelves = Object.values(this.cache.cabinet_shelves || {})
-      .filter((s) => !s.deleted_at)
-      .sort((a, b) => a.shelf_number - b.shelf_number);
-    const books = Object.values(this.cache.books)
-      .filter((b) => !b.deleted_at)
-      .sort((a, b) => a.title.localeCompare(b.title, "he"));
-    const borrowers = Object.values(this.cache.borrowers)
-      .filter((br) => !br.deleted_at)
-      .sort((a, b) => a.full_name.localeCompare(b.full_name, "he"));
-    const loans = Object.values(this.cache.loans)
-      .filter((l) => !l.deleted_at)
-      .sort((a, b) => (b.loan_date || "").localeCompare(a.loan_date || ""));
+    if (this.sortedDataMemo.cabinet.version !== this.entityVersions.cabinet) {
+      this.sortedDataMemo.cabinet = {
+        version: this.entityVersions.cabinet,
+        items: Object.values(this.cache.cabinets)
+          .filter((c) => !c.deleted_at)
+          .sort((a, b) => a.code.localeCompare(b.code, "he")),
+      };
+    }
+    if (this.sortedDataMemo.cabinet_shelf.version !== this.entityVersions.cabinet_shelf) {
+      this.sortedDataMemo.cabinet_shelf = {
+        version: this.entityVersions.cabinet_shelf,
+        items: Object.values(this.cache.cabinet_shelves || {})
+          .filter((s) => !s.deleted_at)
+          .sort((a, b) => a.shelf_number - b.shelf_number),
+      };
+    }
+    if (this.sortedDataMemo.book.version !== this.entityVersions.book) {
+      this.sortedDataMemo.book = {
+        version: this.entityVersions.book,
+        items: Object.values(this.cache.books)
+          .filter((b) => !b.deleted_at)
+          .sort((a, b) => a.title.localeCompare(b.title, "he")),
+      };
+    }
+    if (this.sortedDataMemo.borrower.version !== this.entityVersions.borrower) {
+      this.sortedDataMemo.borrower = {
+        version: this.entityVersions.borrower,
+        items: Object.values(this.cache.borrowers)
+          .filter((br) => !br.deleted_at)
+          .sort((a, b) => a.full_name.localeCompare(b.full_name, "he")),
+      };
+    }
+    if (this.sortedDataMemo.loan.version !== this.entityVersions.loan) {
+      this.sortedDataMemo.loan = {
+        version: this.entityVersions.loan,
+        items: Object.values(this.cache.loans)
+          .filter((l) => !l.deleted_at)
+          .sort((a, b) => (b.loan_date || "").localeCompare(a.loan_date || "")),
+      };
+    }
     return {
-      cabinets,
-      cabinetShelves,
-      books,
-      borrowers,
-      loans,
+      cabinets: this.sortedDataMemo.cabinet.items,
+      cabinetShelves: this.sortedDataMemo.cabinet_shelf.items,
+      books: this.sortedDataMemo.book.items,
+      borrowers: this.sortedDataMemo.borrower.items,
+      loans: this.sortedDataMemo.loan.items,
       meta: this.cache.meta,
     };
   }
 
   public async disconnect(): Promise<void> {
+    flushMobileCacheSave();
     for (const u of this.unsubscribers) {
       try {
         u();
@@ -325,8 +429,10 @@ export class MobileOtzarClient {
   }
 
   public clearCache(): void {
+    cancelPendingMobileCacheSave();
     this.hydrator.markSuperseded();
     this.cache = defaultCache();
+    this.bumpEntityVersion();
     void idbRemove(CACHE_STORAGE_KEY);
     try { localStorage.removeItem(CACHE_STORAGE_KEY); } catch {}
     this.snapshot.lastSyncAt = null;
@@ -387,6 +493,7 @@ export class MobileOtzarClient {
     const deletedAt = raw.deleted_at ? String(raw.deleted_at) : null;
 
     if (entity === "cabinet") {
+      this.bumpEntityVersion("cabinet");
       this.cache.cabinets[syncId] = {
         sync_id: syncId,
         code: String(raw.code || ""),
@@ -415,6 +522,7 @@ export class MobileOtzarClient {
       if (!this.cache.cabinet_shelves) this.cache.cabinet_shelves = {};
       const existing = this.cache.cabinet_shelves[syncId];
       if (existing && String(existing.updated_at || "") > updatedAt) return;
+      this.bumpEntityVersion("cabinet_shelf");
       this.cache.cabinet_shelves[syncId] = {
         sync_id: syncId,
         cabinet_sync_id: String(raw.cabinet_sync_id || existing?.cabinet_sync_id || ""),
@@ -429,6 +537,7 @@ export class MobileOtzarClient {
         deleted_at: deletedAt,
       };
     } else if (entity === "borrower") {
+      this.bumpEntityVersion("borrower");
       this.cache.borrowers[syncId] = {
         sync_id: syncId,
         full_name: String(raw.full_name || ""),
@@ -440,6 +549,7 @@ export class MobileOtzarClient {
       };
     } else if (entity === "book") {
       const tags = Array.isArray(raw.tags) ? raw.tags.map((t) => String(t)) : [];
+      this.bumpEntityVersion("book");
       this.cache.books[syncId] = {
         sync_id: syncId,
         barcode: String(raw.barcode || ""),
@@ -473,6 +583,7 @@ export class MobileOtzarClient {
         normalized_search: raw.normalized_search ? String(raw.normalized_search) : undefined,
       };
     } else if (entity === "loan") {
+      this.bumpEntityVersion("loan");
       this.cache.loans[syncId] = {
         sync_id: syncId,
         book_sync_id: raw.book_sync_id ? String(raw.book_sync_id) : null,
@@ -595,6 +706,7 @@ export class MobileOtzarClient {
         for (const cachedKey of Object.keys(map)) {
           if (!seenIds.has(cachedKey)) {
             delete map[cachedKey];
+            this.bumpEntityVersion(entity);
             anyDataChanged = true;
           }
         }
@@ -766,7 +878,7 @@ export class MobileOtzarClient {
     this.onStringsChange?.(map);
   }
 
-    public async sendRelayPhotos(params: {
+  public async sendRelayPhotos(params: {
     mainBase64: string;
     extraBase64s: string[];
     cabinetSyncId: string | null;
@@ -776,94 +888,33 @@ export class MobileOtzarClient {
     isShelfSet?: boolean;
     presetSetName?: string | null;
     titleImagesCount?: number;
+    copiesCount?: number;
     onPickedUp?: (relayId: string) => void;
   }): Promise<string> {
     if (!this.firestore) {
       throw new Error("לא מחובר לענן Firebase כרגע. בדוק חיבור לאינטרנט והגדרות.");
     }
-
-    const allImages = [params.mainBase64, ...(params.extraBase64s || [])].filter(Boolean);
-    const totalChars = allImages.reduce((acc, s) => acc + s.length, 0);
-    const nowIso = new Date().toISOString();
-
-    // If total payload is well below 1MB Firestore cap (< 580K chars ~ 435KB), send as single doc
-    if (totalChars <= 580000 && allImages.length <= 4) {
-      const relayId = `mob-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      await setDoc(doc(this.firestore, "ai_relay_queue", relayId), {
-        relay_id: relayId,
-        image_base64: params.mainBase64,
-        extra_images_base64: params.extraBase64s.slice(0, 5),
-        mime_type: "image/jpeg",
-        default_cabinet_sync_id: params.cabinetSyncId,
-        default_cabinet_code: params.cabinetCode,
-        default_shelf_number: params.shelfNumber,
-        set_batch_id: params.setBatchId || null,
-        is_shelf_set: Boolean(params.isShelfSet),
-        preset_set_name: params.presetSetName || "",
-        ...(typeof params.titleImagesCount === "number"
-          ? { title_images_count: Math.max(0, Math.round(params.titleImagesCount)) }
-          : {}),
-        created_at: nowIso,
-        device_id: this.deviceId,
-      });
-
-      if (params.onPickedUp) {
-        let seenOnce = false;
-        const unsub = onSnapshot(doc(this.firestore, "ai_relay_queue", relayId), (snap) => {
-          if (snap.exists()) {
-            seenOnce = true;
-          } else if (seenOnce) {
-            params.onPickedUp?.(relayId);
-            unsub();
-          }
-        });
-        this.unsubscribers.push(unsub);
-      }
-      return relayId;
-    }
-
-    // Chunked multi-part upload (<450KB per Firestore document) so multi-page books / shelf sets never fail 1MB limit
-    const groupId = `mobgrp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const totalParts = allImages.length;
-    for (let idx = 0; idx < totalParts; idx++) {
-      const partRelayId = `${groupId}_p${idx}`;
-      const imgB64 = allImages[idx];
-      await setDoc(doc(this.firestore, "ai_relay_queue", partRelayId), {
-        relay_id: partRelayId,
-        group_id: groupId,
-        part_index: idx,
-        total_parts: totalParts,
-        image_base64: imgB64,
-        mime_type: "image/jpeg",
-        default_cabinet_sync_id: params.cabinetSyncId,
-        default_cabinet_code: params.cabinetCode,
-        default_shelf_number: params.shelfNumber,
-        set_batch_id: params.setBatchId || null,
-        is_shelf_set: Boolean(params.isShelfSet),
-        preset_set_name: params.presetSetName || "",
-        ...(typeof params.titleImagesCount === "number"
-          ? { title_images_count: Math.max(0, Math.round(params.titleImagesCount)) }
-          : {}),
-        created_at: nowIso,
-        device_id: this.deviceId,
-      });
-    }
-
-    if (params.onPickedUp) {
-      const firstPartId = `${groupId}_p0`;
-      let seenOnce = false;
-      const unsub = onSnapshot(doc(this.firestore, "ai_relay_queue", firstPartId), (snap) => {
-        if (snap.exists()) {
-          seenOnce = true;
-        } else if (seenOnce) {
-          params.onPickedUp?.(groupId);
-          unsub();
-        }
-      });
-      this.unsubscribers.push(unsub);
-    }
-
-    return groupId;
+    return sendRelayPhotosWithReliability({
+      fsClient: this.firestore,
+      deviceId: this.deviceId,
+      mainBase64: params.mainBase64,
+      extraBase64s: params.extraBase64s,
+      cabinetSyncId: params.cabinetSyncId,
+      cabinetCode: params.cabinetCode,
+      shelfNumber: params.shelfNumber,
+      setBatchId: params.setBatchId,
+      isShelfSet: params.isShelfSet,
+      presetSetName: params.presetSetName,
+      titleImagesCount: params.titleImagesCount,
+      copiesCount: params.copiesCount,
+      onPickedUp: params.onPickedUp,
+      registerCleanup: (fn) => {
+        this.unsubscribers.push(fn);
+      },
+      unregisterCleanup: (fn) => {
+        this.unsubscribers = this.unsubscribers.filter((u) => u !== fn);
+      },
+    });
   }
 
   public async sendShelfAuditRelay(params: {
@@ -1007,6 +1058,8 @@ export class MobileOtzarClient {
         };
       }
     }
+    this.bumpEntityVersion("loan");
+    this.bumpEntityVersion("book");
     await batch.commit();
     saveMobileCache(this.cache);
     this.onChange();
@@ -1055,6 +1108,8 @@ export class MobileOtzarClient {
         updated_at: nowIso,
       };
     }
+    this.bumpEntityVersion("loan");
+    this.bumpEntityVersion("book");
     await batch.commit();
     saveMobileCache(this.cache);
     this.onChange();
@@ -1100,6 +1155,7 @@ export class MobileOtzarClient {
       { merge: true }
     );
 
+    this.bumpEntityVersion("cabinet_shelf");
     this.cache.cabinet_shelves[payload.sync_id] = payload;
     this.cache.lastSyncAt = payload.updated_at;
     saveMobileCache(this.cache);
@@ -1141,6 +1197,7 @@ export class MobileOtzarClient {
       { merge: true }
     );
 
+    this.bumpEntityVersion("cabinet_shelf");
     this.cache.cabinet_shelves[payload.sync_id] = payload;
     this.cache.lastSyncAt = payload.updated_at;
     saveMobileCache(this.cache);

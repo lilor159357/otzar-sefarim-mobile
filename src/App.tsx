@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, X } from "lucide-react";
 import type { BookDoc, MobileConnectionConfig, TabKey } from "./types.ts";
 import {
@@ -23,13 +23,29 @@ import {
 } from "./lib/appUpdater.ts";
 import { MobileTopBar } from "./components/MobileTopBar.tsx";
 import { BottomNav } from "./components/BottomNav.tsx";
-import { SearchAndMapTab } from "./components/SearchAndMapTab.tsx";
-import { CirculationTab } from "./components/CirculationTab.tsx";
-import { AiRelayTab } from "./components/AiRelayTab.tsx";
-import { ConnectionTab } from "./components/ConnectionTab.tsx";
-import { BugReportModal } from "./components/BugReportModal.tsx";
-import { ShelfAuditWizard } from "./components/shelfAudit/ShelfAuditWizard.tsx";
-import { QuickShelfMeasureSheet } from "./components/shelfAudit/QuickShelfMeasureSheet.tsx";
+const SearchAndMapTab = lazy(() =>
+  import("./components/SearchAndMapTab.tsx").then((m) => ({ default: m.SearchAndMapTab }))
+);
+const CirculationTab = lazy(() =>
+  import("./components/CirculationTab.tsx").then((m) => ({ default: m.CirculationTab }))
+);
+const AiRelayTab = lazy(() =>
+  import("./components/AiRelayTab.tsx").then((m) => ({ default: m.AiRelayTab }))
+);
+const ConnectionTab = lazy(() =>
+  import("./components/ConnectionTab.tsx").then((m) => ({ default: m.ConnectionTab }))
+);
+const BugReportModal = lazy(() =>
+  import("./components/BugReportModal.tsx").then((m) => ({ default: m.BugReportModal }))
+);
+const ShelfAuditWizard = lazy(() =>
+  import("./components/shelfAudit/ShelfAuditWizard.tsx").then((m) => ({ default: m.ShelfAuditWizard }))
+);
+const QuickShelfMeasureSheet = lazy(() =>
+  import("./components/shelfAudit/QuickShelfMeasureSheet.tsx").then((m) => ({
+    default: m.QuickShelfMeasureSheet,
+  }))
+);
 import { useStrings } from "./lib/stringsContext.tsx";
 import {
   BACK_PRIORITY,
@@ -431,116 +447,134 @@ export function App() {
         )}
 
       <main className="mx-auto max-w-5xl px-3 pb-24 pt-3 sm:px-5">
-        {activeTab === "search" && (
-          <SearchAndMapTab
-            books={data.books}
-            cabinets={data.cabinets}
-            borrowers={data.borrowers}
-            loans={data.loans}
-            meta={data.meta}
-            onJumpToCirculation={(action, book) => {
-              setPreselectedCirc({ book, action, seq: Date.now() });
-              setActiveTab("circulation");
-            }}
-          />
-        )}
+        <Suspense
+          fallback={
+            <div className="py-12 text-center text-sm text-[var(--otzar-text-muted)]">טוען...</div>
+          }
+        >
+          {activeTab === "search" && (
+            <SearchAndMapTab
+              books={data.books}
+              cabinets={data.cabinets}
+              borrowers={data.borrowers}
+              loans={data.loans}
+              meta={data.meta}
+              onJumpToCirculation={(action, book) => {
+                setPreselectedCirc({ book, action, seq: Date.now() });
+                setActiveTab("circulation");
+              }}
+            />
+          )}
 
-        {activeTab === "circulation" && (
-          <CirculationTab
-            books={data.books}
-            borrowers={data.borrowers}
-            loans={data.loans}
-            defaultLoanDays={data.meta.default_loan_days}
-            connected={sync.connected}
-            preselectedBook={preselectedCirc}
-            onCheckout={(booksToLoan, borrower, days) =>
-              client.checkoutBooks({ books: booksToLoan, borrower, loanDays: days })
-            }
-            onReturnLoan={(loan) => client.returnLoan(loan)}
-          />
-        )}
+          {activeTab === "circulation" && (
+            <CirculationTab
+              books={data.books}
+              borrowers={data.borrowers}
+              loans={data.loans}
+              defaultLoanDays={data.meta.default_loan_days}
+              connected={sync.connected}
+              preselectedBook={preselectedCirc}
+              onCheckout={(booksToLoan, borrower, days) =>
+                client.checkoutBooks({ books: booksToLoan, borrower, loanDays: days })
+              }
+              onReturnLoan={(loan) => client.returnLoan(loan)}
+            />
+          )}
 
-        <div className={activeTab === "relay" ? "block" : "hidden"}>
-          <AiRelayTab
-            cabinets={data.cabinets}
-            cabinetShelves={data.cabinetShelves}
-            books={data.books}
-            meta={data.meta}
-            connected={sync.connected}
-            onSendRelay={(params) => client.sendRelayPhotos(params)}
-            onSaveShelf={(params) => client.saveCabinetShelfMeasure(params)}
-            onResetShelf={(params) => client.resetCabinetShelfMeasure(params)}
-            onOpenShelfAudit={() => setShelfAuditOpen(true)}
-            onOpenQuickMeasure={() => setQuickMeasureOpen(true)}
-          />
-        </div>
+          {activeTab === "relay" && (
+            <AiRelayTab
+              cabinets={data.cabinets}
+              cabinetShelves={data.cabinetShelves}
+              books={data.books}
+              meta={data.meta}
+              connected={sync.connected}
+              onSendRelay={(params) => client.sendRelayPhotos(params)}
+              onSaveShelf={(params) => client.saveCabinetShelfMeasure(params)}
+              onResetShelf={(params) => client.resetCabinetShelfMeasure(params)}
+              onOpenShelfAudit={() => setShelfAuditOpen(true)}
+              onOpenQuickMeasure={() => setQuickMeasureOpen(true)}
+            />
+          )}
 
-        {activeTab === "settings" && (
-          <ConnectionTab
-            config={connConfig}
-            sync={sync}
-            counts={{
-              books: data.books.length,
-              cabinets: data.cabinets.length,
-              borrowers: data.borrowers.length,
-              loans: data.loans.length,
-            }}
-            themePreset={themePreset}
-            themeMode={themeMode}
-            installedVersion={installedVersion}
-            updatePrefs={updatePrefs}
-            updateChecking={updateChecking}
-            updateDownloading={updateDownloading}
-            updateProgress={updateProgress}
-            updateInfo={updateInfo}
-            updateError={updateError}
-            updateStatusMsg={updateStatusMsg}
-            onUpdatePrefsChange={handleUpdatePrefsChange}
-            onCheckForUpdates={() => handleCheckForUpdates(false)}
-            onInstallUpdate={handleInstallUpdate}
-            onSaveApkToDownloads={handleSaveApkToDownloads}
-            onShareApk={handleShareApk}
-            onConnectConfig={handleConnectConfig}
-            onSyncNow={handleSyncNow}
-            onFullResync={handleFullResync}
-            onClearCacheAndDisconnect={handleClearAndDisconnect}
-            onChangeTheme={(preset, mode) => {
-              setThemePreset(preset);
-              setThemeMode(mode);
-            }}
-            onOpenShelfAudit={() => setShelfAuditOpen(true)}
-          />
-        )}
+          {activeTab === "settings" && (
+            <ConnectionTab
+              config={connConfig}
+              sync={sync}
+              counts={{
+                books: data.books.length,
+                cabinets: data.cabinets.length,
+                borrowers: data.borrowers.length,
+                loans: data.loans.length,
+              }}
+              themePreset={themePreset}
+              themeMode={themeMode}
+              installedVersion={installedVersion}
+              updatePrefs={updatePrefs}
+              updateChecking={updateChecking}
+              updateDownloading={updateDownloading}
+              updateProgress={updateProgress}
+              updateInfo={updateInfo}
+              updateError={updateError}
+              updateStatusMsg={updateStatusMsg}
+              onUpdatePrefsChange={handleUpdatePrefsChange}
+              onCheckForUpdates={() => handleCheckForUpdates(false)}
+              onInstallUpdate={handleInstallUpdate}
+              onSaveApkToDownloads={handleSaveApkToDownloads}
+              onShareApk={handleShareApk}
+              onConnectConfig={handleConnectConfig}
+              onSyncNow={handleSyncNow}
+              onFullResync={handleFullResync}
+              onClearCacheAndDisconnect={handleClearAndDisconnect}
+              onChangeTheme={(preset, mode) => {
+                setThemePreset(preset);
+                setThemeMode(mode);
+              }}
+              onOpenShelfAudit={() => setShelfAuditOpen(true)}
+            />
+          )}
+        </Suspense>
       </main>
 
-      <QuickShelfMeasureSheet
-        open={quickMeasureOpen}
-        cabinets={data.cabinets}
-        cabinetShelves={data.cabinetShelves}
-        meta={data.meta}
-        connected={sync.connected}
-        onClose={() => setQuickMeasureOpen(false)}
-        onSaveShelf={(params) => client.saveCabinetShelfMeasure(params)}
-        onResetShelf={(params) => client.resetCabinetShelfMeasure(params)}
-      />
-      <ShelfAuditWizard
-        open={shelfAuditOpen}
-        cabinets={data.cabinets}
-        books={data.books}
-        meta={data.meta}
-        connected={sync.connected}
-        onClose={() => setShelfAuditOpen(false)}
-        onSendAudit={(params) => client.sendShelfAuditRelay(params)}
-      />
-      <BugReportModal
-        open={bugModalOpen}
-        onClose={() => setBugModalOpen(false)}
-        appVersion={installedVersion}
-        booksCount={data.books.length}
-        cabinetsCount={data.cabinets.length}
-        connected={sync.connected}
-        onSubmitReport={(params) => client.submitBugReport(params)}
-      />
+      {quickMeasureOpen && (
+        <Suspense fallback={null}>
+          <QuickShelfMeasureSheet
+            open={quickMeasureOpen}
+            cabinets={data.cabinets}
+            cabinetShelves={data.cabinetShelves}
+            meta={data.meta}
+            connected={sync.connected}
+            onClose={() => setQuickMeasureOpen(false)}
+            onSaveShelf={(params) => client.saveCabinetShelfMeasure(params)}
+            onResetShelf={(params) => client.resetCabinetShelfMeasure(params)}
+          />
+        </Suspense>
+      )}
+      {shelfAuditOpen && (
+        <Suspense fallback={null}>
+          <ShelfAuditWizard
+            open={shelfAuditOpen}
+            cabinets={data.cabinets}
+            books={data.books}
+            meta={data.meta}
+            connected={sync.connected}
+            onClose={() => setShelfAuditOpen(false)}
+            onSendAudit={(params) => client.sendShelfAuditRelay(params)}
+          />
+        </Suspense>
+      )}
+      {bugModalOpen && (
+        <Suspense fallback={null}>
+          <BugReportModal
+            open={bugModalOpen}
+            onClose={() => setBugModalOpen(false)}
+            appVersion={installedVersion}
+            booksCount={data.books.length}
+            cabinetsCount={data.cabinets.length}
+            connected={sync.connected}
+            onSubmitReport={(params) => client.submitBugReport(params)}
+          />
+        </Suspense>
+      )}
       {exitHintVisible && (
         <div
           role="status"

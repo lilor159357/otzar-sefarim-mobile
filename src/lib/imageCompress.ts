@@ -13,8 +13,29 @@ export async function compressImageDataUrl(
 ): Promise<CompressedCapture> {
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
     const el = new Image();
-    el.onload = () => resolve(el);
-    el.onerror = () => reject(new Error("לא ניתן לטעון את התמונה שצולמה"));
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      el.onload = null;
+      el.onerror = null;
+      try {
+        el.src = "";
+      } catch {}
+      reject(new Error("פג זמן טעינת התמונה — נסה תמונה אחרת או צלם מחדש"));
+    }, 15000);
+    el.onload = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(el);
+    };
+    el.onerror = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      reject(new Error("לא ניתן לטעון את התמונה שצולמה"));
+    };
     el.src = dataUrlOrBlobUrl;
   });
 

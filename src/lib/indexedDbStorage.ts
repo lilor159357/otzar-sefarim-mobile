@@ -1,6 +1,7 @@
 /**
  * Otzar Sefarim Mobile - IndexedDB Persistent Key-Value Store
  * Replaces 5MB localStorage limit for library cache so thousands of books never trigger QuotaExceededError.
+ * Reuses a single opened IDBDatabase connection across reads/writes.
  */
 
 const DB_NAME = "otzar_sefarim_mobile_db";
@@ -8,9 +9,17 @@ const DB_VERSION = 1;
 const STORE_NAME = "kv_store";
 
 const memoryFallback = new Map<string, unknown>();
+let dbPromise: Promise<IDBDatabase> | null = null;
+
+function resetDbPromise(expected?: Promise<IDBDatabase>): void {
+  if (!expected || dbPromise === expected) {
+    dbPromise = null;
+  }
+}
 
 function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (dbPromise) return dbPromise;
+  const promise = new Promise<IDBDatabase>((resolve, reject) => {
     if (typeof indexedDB === "undefined") {
       return reject(new Error("IndexedDB unavailable"));
     }
@@ -21,9 +30,27 @@ function openDb(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_NAME);
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error || new Error("IndexedDB open failed"));
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onclose = () => resetDbPromise(promise);
+      db.onversionchange = () => {
+        try {
+          db.close();
+        } catch {}
+        resetDbPromise(promise);
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      resetDbPromise(promise);
+      reject(req.error || new Error("IndexedDB open failed"));
+    };
+    req.onblocked = () => {
+      resetDbPromise(promise);
+    };
   });
+  dbPromise = promise;
+  return promise;
 }
 
 export async function idbGet<T = unknown>(key: string): Promise<T | null> {

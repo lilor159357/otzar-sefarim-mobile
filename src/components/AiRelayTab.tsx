@@ -20,7 +20,12 @@ import type { BookDoc, CabinetDoc, LibraryMetaDoc, RelaySentItem, UnifiedShelfDo
 import type { ShelfType } from "../../shared/torah/shelfModel.ts";
 import { resolveContinueSetMetadataOnly } from "../../shared/torah/continueSetLocation.ts";
 import { compressImageDataUrl, compressBatchForRelay, type CompressedCapture } from "../lib/imageCompress.ts";
-import { loadRelayHistory, saveRelayHistory } from "../lib/mobileFirebase.ts";
+import {
+  clearRelayHistoryItems,
+  markRelayHistoryPickedUp,
+  prependRelayHistoryItems,
+  useRelayHistory,
+} from "../lib/relayHistoryStore.ts";
 import {
   computeNextShelfTarget,
   formatRelayShelfLabel,
@@ -32,6 +37,7 @@ import {
 import { AiRelayShelfSelectStep } from "./relay/AiRelayShelfSelectStep.tsx";
 import { AiRelayMeasureStep } from "./relay/AiRelayMeasureStep.tsx";
 import { LockedShelfTopBar } from "./relay/LockedShelfTopBar.tsx";
+import { CopiesCountSelector } from "./relay/CopiesCountSelector.tsx";
 
 interface AiRelayTabProps {
   cabinets: CabinetDoc[];
@@ -49,6 +55,7 @@ interface AiRelayTabProps {
     isShelfSet?: boolean;
     presetSetName?: string | null;
     titleImagesCount?: number;
+    copiesCount?: number;
     onPickedUp?: (relayId: string) => void;
   }) => Promise<string>;
   onSaveShelf: (params: {
@@ -127,7 +134,8 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
   const [existingFilter, setExistingFilter] = useState("");
   const [sending, setSending] = useState(false);
   const [processingPhoto, setProcessingPhoto] = useState(false);
-  const [history, setHistory] = useState<RelaySentItem[]>(() => loadRelayHistory());
+  const [copiesCount, setCopiesCount] = useState<number>(1);
+  const history = useRelayHistory();
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
@@ -171,18 +179,44 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
     }
   }, [cabinets, cabinetSyncId, shelfNumber, workflowStep]);
 
+  const prevPresetSetNameRef = useRef<string>(presetSetName);
+  const latestSessionSnapshotRef = useRef({
+    workflowStep,
+    captureMode,
+    stickySetEnabled,
+    stickyBatchId,
+    stickyBatchCount,
+    presetSetName,
+    cabinetSyncId,
+    shelfNumber,
+    editMeasureFromCapture,
+  });
+  latestSessionSnapshotRef.current = {
+    workflowStep,
+    captureMode,
+    stickySetEnabled,
+    stickyBatchId,
+    stickyBatchCount,
+    presetSetName,
+    cabinetSyncId,
+    shelfNumber,
+    editMeasureFromCapture,
+  };
+
   useEffect(() => {
-    savePersistedRelaySession({
-      workflowStep,
-      captureMode,
-      stickySetEnabled,
-      stickyBatchId,
-      stickyBatchCount,
-      presetSetName,
-      cabinetSyncId,
-      shelfNumber,
-      editMeasureFromCapture,
-    });
+    const snapshot = latestSessionSnapshotRef.current;
+    const onlyPresetChanged = prevPresetSetNameRef.current !== presetSetName;
+    prevPresetSetNameRef.current = presetSetName;
+    if (!onlyPresetChanged) {
+      savePersistedRelaySession(snapshot);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      savePersistedRelaySession(latestSessionSnapshotRef.current);
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+    };
   }, [
     workflowStep,
     captureMode,
@@ -194,6 +228,12 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
     shelfNumber,
     editMeasureFromCapture,
   ]);
+
+  useEffect(() => {
+    return () => {
+      savePersistedRelaySession(latestSessionSnapshotRef.current);
+    };
+  }, []);
 
   const existingSets = useMemo<ExistingSetOption[]>(() => {
     const map = new Map<string, ExistingSetOption>();
@@ -404,52 +444,52 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
     setFeedback(null);
     const targetCabinetCode = selectedCabinet?.code || null;
     const targetShelf = selectedCabinet ? shelfNumber : null;
+    const safeCopies = Math.max(1, Math.min(20, Math.round(copiesCount || 1)));
 
     try {
-      // If user chose multiple photos and marked each as a separate volume in a set:
       if (!isShelf && photos.length > 1 && multiPhotoMode === "separate_volumes") {
         const activeBatchId = stickySetEnabled ? stickyBatchId : `mobbatch_${Date.now()}`;
         const newEntries: RelaySentItem[] = [];
-        for (let i = 0; i < photos.length; i++) {
-          const singleBatch = await compressBatchForRelay([photos[i]], 420000, 1);
-          const relayId = await onSendRelay({
-            mainBase64: singleBatch.mainBase64,
-            extraBase64s: [],
-            cabinetSyncId: selectedCabinet?.sync_id || null,
-            cabinetCode: targetCabinetCode,
-            shelfNumber: targetShelf,
-            setBatchId: activeBatchId,
-            isShelfSet: false,
-            presetSetName: presetSetName.trim(),
-            onPickedUp: (pickedId) => {
-              setHistory((prev) => {
-                const updated = prev.map((item) =>
-                  item.relayId === pickedId ? { ...item, status: "picked_up" as const } : item
-                );
-                saveRelayHistory(updated);
-                return updated;
-              });
-            },
-          });
-          newEntries.push({
-            relayId,
-            createdAt: new Date().toISOString(),
-            cabinetCode: targetCabinetCode,
-            shelfNumber: targetShelf,
-            photoCount: 1,
-            status: "queued",
-            setBatchId: activeBatchId,
-            isShelfSet: false,
-            presetSetName: presetSetName.trim() || undefined,
-          });
+        try {
+          for (let i = 0; i < photos.length; i++) {
+            const singleBatch = await compressBatchForRelay([photos[i]], 420000, 1);
+            const relayId = await onSendRelay({
+              mainBase64: singleBatch.mainBase64,
+              extraBase64s: [],
+              cabinetSyncId: selectedCabinet?.sync_id || null,
+              cabinetCode: targetCabinetCode,
+              shelfNumber: targetShelf,
+              setBatchId: activeBatchId,
+              isShelfSet: false,
+              presetSetName: presetSetName.trim(),
+              copiesCount: safeCopies,
+              onPickedUp: (pickedId) => markRelayHistoryPickedUp(pickedId),
+            });
+            newEntries.push({
+              relayId,
+              createdAt: new Date().toISOString(),
+              cabinetCode: targetCabinetCode,
+              shelfNumber: targetShelf,
+              photoCount: 1,
+              status: "queued",
+              setBatchId: activeBatchId,
+              isShelfSet: false,
+              presetSetName: presetSetName.trim() || undefined,
+              copiesCount: safeCopies > 1 ? safeCopies : undefined,
+            });
+          }
+        } catch (loopErr) {
+          if (newEntries.length > 0) {
+            prependRelayHistoryItems(newEntries);
+            setPhotos((prev) => prev.slice(newEntries.length));
+            if (stickySetEnabled) setStickyBatchCount((c) => c + newEntries.length);
+          }
+          throw loopErr;
         }
-        const nextHistory = [...newEntries, ...history].slice(0, 20);
-        setHistory(nextHistory);
-        saveRelayHistory(nextHistory);
+        prependRelayHistoryItems(newEntries);
         setPhotos([]);
-        if (stickySetEnabled) {
-          setStickyBatchCount((c) => c + newEntries.length);
-        }
+        setCopiesCount(1);
+        if (stickySetEnabled) setStickyBatchCount((c) => c + newEntries.length);
         setFeedback({
           type: "ok",
           text: `נשלחו בהצלחה ${newEntries.length} כרכים נפרדים במקבץ סט אל המחשב לפענוח AI!`,
@@ -460,8 +500,6 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
       const ordered = isShelf ? [...shelfTitlePhotos, ...shelfSpinePhotos] : photos;
       const totalPhotoCount = ordered.length;
       const titleCount = isShelf ? shelfTitlePhotos.length : 1;
-
-      // Compress individual images to safe ~350KB each (chunked uploader splits >580K total across docs safely)
       const batch = await compressBatchForRelay(ordered, ordered.length * 360000, titleCount);
       const relayId = await onSendRelay({
         mainBase64: batch.mainBase64,
@@ -473,15 +511,8 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
         isShelfSet: isShelf,
         presetSetName: (isShelf || stickySetEnabled) ? presetSetName.trim() : "",
         titleImagesCount: isShelf ? shelfTitlePhotos.length : undefined,
-        onPickedUp: (pickedId) => {
-          setHistory((prev) => {
-            const updated = prev.map((item) =>
-              item.relayId === pickedId ? { ...item, status: "picked_up" as const } : item
-            );
-            saveRelayHistory(updated);
-            return updated;
-          });
-        },
+        copiesCount: safeCopies,
+        onPickedUp: (pickedId) => markRelayHistoryPickedUp(pickedId),
       });
 
       const entry: RelaySentItem = {
@@ -495,18 +526,16 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
         isShelfSet: isShelf,
         presetSetName: presetSetName.trim() || undefined,
         titleImagesCount: isShelf ? shelfTitlePhotos.length : undefined,
+        copiesCount: safeCopies > 1 ? safeCopies : undefined,
       };
-      const nextHistory = [entry, ...history].slice(0, 20);
-      setHistory(nextHistory);
-      saveRelayHistory(nextHistory);
+      prependRelayHistoryItems([entry]);
+      setCopiesCount(1);
       if (isShelf) {
         setShelfTitlePhotos([]);
         setShelfSpinePhotos([]);
       } else {
         setPhotos([]);
-        if (stickySetEnabled) {
-          setStickyBatchCount((c) => c + 1);
-        }
+        if (stickySetEnabled) setStickyBatchCount((c) => c + 1);
       }
       savePersistedRelaySession({
         workflowStep,
@@ -1206,6 +1235,12 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
 
         {/* Send & History (Locked shelf injected automatically) */}
         <section className="space-y-3 rounded-2xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] p-3.5">
+          <CopiesCountSelector
+            value={copiesCount}
+            onChange={setCopiesCount}
+            isShelfSet={captureMode === "shelf-set"}
+            disabled={sending}
+          />
 
           <button
             type="button"
@@ -1244,8 +1279,7 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setHistory([]);
-                    saveRelayHistory([]);
+                    clearRelayHistoryItems();
                   }}
                   className="text-[var(--otzar-accent)]"
                 >
@@ -1261,6 +1295,7 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
                       {item.cabinetCode ? ` · ארון ${item.cabinetCode}` : ""}
                       {item.shelfNumber ? ` מדף ${item.shelfNumber}` : ""}
                       {` · ${item.photoCount} תמונות`}
+                      {item.copiesCount && item.copiesCount > 1 ? ` · ×${item.copiesCount} עותקים` : ""}
                     </span>
                     <span
                       className={

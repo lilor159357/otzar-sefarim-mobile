@@ -150,6 +150,7 @@ export interface RelaySentItem {
   isShelfSet?: boolean;
   presetSetName?: string;
   titleImagesCount?: number;
+  copiesCount?: number;
 }
 
 export interface SyncSnapshot {

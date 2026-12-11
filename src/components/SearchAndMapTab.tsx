@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { BACK_PRIORITY, useAndroidBackLayer } from "../lib/androidBackButton.ts";
 import { Search, ScanLine, Map as MapIcon, X, BookOpen, ArrowLeftRight, MapPin, Layers, ChevronDown, ChevronUp, ArrowUpDown } from "lucide-react";
 import type { BookDoc, BorrowerDoc, CabinetDoc, LibraryMetaDoc, LoanDoc } from "../types.ts";
@@ -25,6 +25,15 @@ import {
 import { useStrings } from "../lib/stringsContext.tsx";
 import { LibraryMap2D } from "./LibraryMap2D.tsx";
 import { BarcodeScannerModal } from "./BarcodeScannerModal.tsx";
+import { SearchableSelect } from "./SearchableSelect.tsx";
+import {
+  computeCascadingFacets,
+  reconcileCascadingFilterChange,
+  type CascadingFilterState,
+  type FacetBookItem,
+  type FacetCabinetDef,
+  type FacetDimension,
+} from "../../shared/torah/cascadingFilters.ts";
 
 interface SearchAndMapTabProps {
   books: BookDoc[];
@@ -101,50 +110,21 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
       localStorage.setItem("otzar_mobile_search_sort", sanitizeMobileSortBy(sortBy));
     } catch {}
   }, [sortBy]);
+  const [shelfFilter, setShelfFilter] = useState<string>("all");
   const [setTypeFilter, setSetTypeFilter] = useState<"all" | "set_only" | "single_only">("all");
+  const [specificSetFilter, setSpecificSetFilter] = useState<string>("all");
   const [authorFilter, setAuthorFilter] = useState<string>("all");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
+  const [filterResetToast, setFilterResetToast] = useState<string | null>(null);
+  const filterToastTimerRef = useRef<number | null>(null);
 
-  const categories = useMemo(() => {
-    const set = new Set<string>();
-    for (const b of books) {
-      for (const c of resolveBookCategories(b)) {
-        if (c) set.add(c);
+  useEffect(() => {
+    return () => {
+      if (filterToastTimerRef.current) {
+        window.clearTimeout(filterToastTimerRef.current);
       }
-    }
-    return Array.from(set).sort((a, b) => a.localeCompare(b, "he"));
-  }, [books]);
-
-  const authorsFilterOptions = useMemo(() => {
-    const groups = new Map<string, { variants: Map<string, number>; bookCount: number }>();
-    let multiCount = 0;
-    for (const b of books) {
-      const list = resolveBookAuthors(b);
-      if (list.length >= 2) multiCount++;
-      const seenKeys = new Set<string>();
-      for (const rawName of list) {
-        const key = normalizeAuthorFilterKey(rawName) || rawName.toLowerCase();
-        if (!key) continue;
-        let entry = groups.get(key);
-        if (!entry) {
-          entry = { variants: new Map(), bookCount: 0 };
-          groups.set(key, entry);
-        }
-        entry.variants.set(rawName, (entry.variants.get(rawName) || 0) + 1);
-        if (!seenKeys.has(key)) {
-          seenKeys.add(key);
-          entry.bookCount++;
-        }
-      }
-    }
-    const opts = Array.from(groups.entries()).map(([key, g]) => ({
-      key,
-      label: pickPreferredUnifiedAuthorLabel(g.variants),
-      count: g.bookCount,
-    }));
-    opts.sort((a, b) => a.label.localeCompare(b.label, "he"));
-    return { opts, multiCount };
-  }, [books]);
+    };
+  }, []);
 
   const booksBySetMap = useMemo(() => {
     const map = new Map<string, BookDoc[]>();
@@ -158,15 +138,148 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
     return map;
   }, [books]);
 
+  const queryScoredBooks = useMemo(
+    () => searchMobileBooks(books, queryText),
+    [books, queryText]
+  );
+
+  const cascadingState: CascadingFilterState = useMemo(
+    () => ({
+      status: statusFilter,
+      category: categoryFilter,
+      cabinet: selectedCabinetId || "all",
+      shelf: shelfFilter,
+      setType: setTypeFilter,
+      specificSet: specificSetFilter,
+      missingSetOnly: false,
+      author: authorFilter,
+      publisher: "all",
+      format: "all",
+      aiChecked: "all",
+    }),
+    [statusFilter, categoryFilter, selectedCabinetId, shelfFilter, setTypeFilter, specificSetFilter, authorFilter]
+  );
+
+  const facetCabinets: FacetCabinetDef[] = useMemo(
+    () =>
+      cabinets.map((c) => ({
+        key: c.sync_id,
+        code: c.code,
+        mainSubject: c.main_subject,
+        shelvesCount: c.shelves_count || 6,
+      })),
+    [cabinets]
+  );
+
+  const facetItems: FacetBookItem<(typeof queryScoredBooks)[number]>[] = useMemo(
+    () =>
+      queryScoredBooks.map((scoredItem) => {
+        const b = scoredItem.book;
+        const rawSet = String(b.set_name || "").trim();
+        const authorsList = resolveBookAuthors(b);
+        return {
+          raw: scoredItem,
+          cabinetKey: b.cabinet_sync_id || "unassigned",
+          shelfKey: b.shelf_number != null ? String(b.shelf_number) : "",
+          setName: rawSet,
+          hasSet: Boolean(rawSet),
+          hasMissingVolumes: false,
+          authors: authorsList
+            .map((rawName) => ({
+              key: normalizeAuthorFilterKey(rawName) || rawName.toLowerCase(),
+              label: rawName,
+            }))
+            .filter((a) => Boolean(a.key)),
+          isMultiAuthor: isMultiAuthorBook(b),
+          publisher: String(b.publisher || "").trim(),
+          format: "",
+          categories: resolveBookCategories(b),
+          status: b.status || "available",
+          aiCsvStatus: "unchecked",
+        };
+      }),
+    [queryScoredBooks]
+  );
+
+  const facets = useMemo(
+    () => computeCascadingFacets(facetItems, cascadingState, facetCabinets, pickPreferredUnifiedAuthorLabel),
+    [facetItems, cascadingState, facetCabinets]
+  );
+
   const bookCountsByCabinet = useMemo(() => {
     const map: Record<string, number> = {};
-    for (const b of books) {
-      if (b.cabinet_sync_id) {
-        map[b.cabinet_sync_id] = (map[b.cabinet_sync_id] || 0) + 1;
-      }
+    for (const opt of facets.cabinetOptions) {
+      map[opt.value] = opt.count;
     }
     return map;
-  }, [books]);
+  }, [facets.cabinetOptions]);
+
+  const filterDimensionLabels: Partial<Record<FacetDimension, string>> = useMemo(
+    () => ({
+      status: t("search.filterStatusLabel"),
+      category: t("search.filterCategoryLabel"),
+      cabinet: t("search.filterCabinetLabel"),
+      shelf: t("search.filterShelfLabel"),
+      setType: t("search.filterSetTypeLabel"),
+      specificSet: t("search.filterSpecificSetLabel"),
+      author: t("search.filterAuthorLabel"),
+    }),
+    [t]
+  );
+
+  const applyCascadingFilterChange = <K extends FacetDimension>(
+    dim: K,
+    nextVal: CascadingFilterState[K]
+  ) => {
+    const { nextState, resetLabels } = reconcileCascadingFilterChange(
+      facetItems,
+      cascadingState,
+      dim,
+      nextVal,
+      filterDimensionLabels
+    );
+    if (nextState.status !== statusFilter) setStatusFilter(nextState.status as StatusFilter);
+    if (nextState.category !== categoryFilter) setCategoryFilter(nextState.category);
+    const nextCabId = nextState.cabinet === "all" ? null : nextState.cabinet;
+    if (nextCabId !== selectedCabinetId) setSelectedCabinetId(nextCabId);
+    if (nextState.shelf !== shelfFilter) setShelfFilter(nextState.shelf);
+    if (nextState.setType !== setTypeFilter) setSetTypeFilter(nextState.setType as "all" | "set_only" | "single_only");
+    if (nextState.specificSet !== specificSetFilter) setSpecificSetFilter(nextState.specificSet);
+    if (nextState.author !== authorFilter) setAuthorFilter(nextState.author);
+
+    if (resetLabels.length > 0) {
+      setFilterResetToast(t("search.filterResetNotice", { filters: resetLabels.join(", ") }));
+      if (filterToastTimerRef.current) {
+        window.clearTimeout(filterToastTimerRef.current);
+      }
+      filterToastTimerRef.current = window.setTimeout(() => {
+        setFilterResetToast(null);
+      }, 4500);
+    }
+  };
+
+  const activeFacetFilterCount = useMemo(() => {
+    let n = 0;
+    if (statusFilter !== "all") n++;
+    if (selectedCabinetId) n++;
+    if (shelfFilter !== "all") n++;
+    if (setTypeFilter !== "all") n++;
+    if (specificSetFilter !== "all") n++;
+    if (categoryFilter !== "all") n++;
+    if (authorFilter !== "all") n++;
+    return n;
+  }, [statusFilter, selectedCabinetId, shelfFilter, setTypeFilter, specificSetFilter, categoryFilter, authorFilter]);
+
+  const resetAllMobileFilters = () => {
+    setStatusFilter("all");
+    setSelectedCabinetId(null);
+    setShelfFilter("all");
+    setSetTypeFilter("all");
+    setSpecificSetFilter("all");
+    setCategoryFilter("all");
+    setAuthorFilter("all");
+    setFilterResetToast(null);
+  };
 
   const activeLoanByBook = useMemo(() => {
     const map = new Map<string, LoanDoc>();
@@ -190,21 +303,7 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
   );
 
   const filteredResults = useMemo(() => {
-    const scored = searchMobileBooks(books, queryText);
-    const filtered = scored.filter(({ book }) => {
-      if (statusFilter !== "all" && book.status !== statusFilter) return false;
-      if (selectedCabinetId && book.cabinet_sync_id !== selectedCabinetId) return false;
-      if (setTypeFilter === "set_only" && !book.set_name?.trim()) return false;
-      if (setTypeFilter === "single_only" && book.set_name?.trim()) return false;
-      if (authorFilter === "__multi__" && !isMultiAuthorBook(book)) return false;
-      if (authorFilter !== "all" && authorFilter !== "__multi__") {
-        if (!resolveBookAuthors(book).some((a) => (normalizeAuthorFilterKey(a) || a.toLowerCase()) === authorFilter)) return false;
-      }
-      if (categoryFilter !== "all") {
-        if (!resolveBookCategories(book).includes(categoryFilter)) return false;
-      }
-      return true;
-    });
+    const filtered = facets.filteredItems.map((it) => it.raw);
     if (sortBy === "default") return filtered;
     const copy = [...filtered];
     copy.sort((a, b) => {
@@ -238,7 +337,7 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
       }
     });
     return copy;
-  }, [books, queryText, statusFilter, selectedCabinetId, setTypeFilter, authorFilter, categoryFilter, sortBy]);
+  }, [facets.filteredItems, sortBy]);
 
   const visibleResults = filteredResults.slice(0, 120);
 
@@ -315,39 +414,39 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
       <div className="grid grid-cols-4 gap-1 rounded-xl bg-[var(--otzar-surface-alt)] p-1">
         {(
           [
-            { key: "all", label: t("search.filterAll") },
-            { key: "available", label: t("mobile.filterAvailable") },
-            { key: "loaned", label: t("mobile.filterLoaned") },
-            { key: "reference", label: t("mobile.filterReference") },
-          ] as Array<{ key: StatusFilter; label: string }>
+            { key: "all", label: t("search.filterAll"), count: facets.statusCounts.all },
+            { key: "available", label: t("mobile.filterAvailable"), count: facets.statusCounts.byValue.available || 0 },
+            { key: "loaned", label: t("mobile.filterLoaned"), count: facets.statusCounts.byValue.loaned || 0 },
+            { key: "reference", label: t("mobile.filterReference"), count: facets.statusCounts.byValue.reference || 0 },
+          ] as Array<{ key: StatusFilter; label: string; count: number }>
         ).map((tab) => {
           const active = statusFilter === tab.key;
           return (
             <button
               key={tab.key}
               type="button"
-              onClick={() => setStatusFilter(tab.key)}
-              className={`min-h-[40px] rounded-lg px-2 text-sm font-medium whitespace-nowrap transition-colors ${
+              onClick={() => applyCascadingFilterChange("status", tab.key)}
+              className={`min-h-[40px] rounded-lg px-1.5 text-xs sm:text-sm font-medium whitespace-nowrap transition-colors tabular-nums ${
                 active
                   ? "bg-[var(--otzar-bg)] font-bold text-[var(--otzar-accent)] shadow-xs"
                   : "text-[var(--otzar-text-muted)]"
               }`}
             >
-              {tab.label}
+              {tab.label} ({tab.count})
             </button>
           );
         })}
       </div>
 
-      
-      {/* Sort & Cabinet/Set Filter Row */}
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <div className="flex items-center gap-1 flex-1 min-w-[140px]">
+      {/* Sort & Cascading Searchable Filters Row */}
+      <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 text-xs">
+        <div className="col-span-2 sm:flex-1 sm:min-w-[155px] flex items-center gap-1">
           <ArrowUpDown className="h-3.5 w-3.5 text-[var(--otzar-text-muted)] shrink-0" />
           <select
+            aria-label="מיון ספרים"
             value={sortBy}
             onChange={(e) => setSortBy(sanitizeMobileSortBy(e.target.value))}
-            className="min-h-[38px] w-full rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] px-2.5 text-xs font-semibold text-[var(--otzar-text)] outline-none"
+            className="min-h-[44px] w-full rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] px-2.5 text-xs font-semibold text-[var(--otzar-text)] outline-none"
           >
             <option value="default">מיון: התאמה לחיפוש</option>
             <option value="volumes_asc">סדר חלקים וכרכים (א׳ ← ת׳)</option>
@@ -361,57 +460,118 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
             <option value="location_asc">מיקום בארון</option>
           </select>
         </div>
+
+        <SearchableSelect
+          id="mobile-filter-cabinet"
+          title={t("search.filterCabinetLabel")}
+          ariaLabel={t("search.filterCabinetLabel")}
+          value={selectedCabinetId || "all"}
+          onChange={(val) => applyCascadingFilterChange("cabinet", val)}
+          allLabel={t("mobile.filterAllCabinets")}
+          allValue="all"
+          allCount={facets.cabinetOptions.reduce((sum, o) => sum + o.count, 0) + facets.unassignedCabinetCount}
+          options={facets.cabinetOptions}
+          className="sm:min-w-[155px]"
+        />
+
+        {selectedCabinetId && (
+          <select
+            aria-label={t("search.filterShelfLabel")}
+            value={shelfFilter}
+            onChange={(e) => applyCascadingFilterChange("shelf", e.target.value)}
+            className="min-h-[44px] rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] px-2.5 text-xs font-semibold text-[var(--otzar-text)] outline-none tabular-nums"
+          >
+            <option value="all">{t("mobile.filterAllShelves")}</option>
+            {facets.shelfOptions.map((sh) => (
+              <option key={sh.value} value={sh.value}>
+                {t("mobile.filterShelfPrefix", { shelf: sh.value })} ({sh.count})
+              </option>
+            ))}
+          </select>
+        )}
+
         <select
-          value={selectedCabinetId || ""}
-          onChange={(e) => setSelectedCabinetId(e.target.value || null)}
-          className="min-h-[38px] rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] px-2.5 text-xs font-semibold text-[var(--otzar-text)] outline-none"
-        >
-          <option value="">כל הארונות</option>
-          {cabinets.map((c) => (
-            <option key={c.sync_id} value={c.sync_id}>
-              ארון {c.code}
-            </option>
-          ))}
-        </select>
-        <select
+          aria-label={t("search.filterSetTypeLabel")}
           value={setTypeFilter}
-          onChange={(e) => setSetTypeFilter(e.target.value as any)}
-          className="min-h-[44px] rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] px-2.5 text-xs font-semibold text-[var(--otzar-text)] outline-none"
+          onChange={(e) => applyCascadingFilterChange("setType", e.target.value)}
+          className="min-h-[44px] rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] px-2.5 text-xs font-semibold text-[var(--otzar-text)] outline-none tabular-nums"
         >
-          <option value="all">הכל (סט/בודד)</option>
-          <option value="set_only">סטים בלבד</option>
-          <option value="single_only">בודדים בלבד</option>
+          <option value="all">הכל ({facets.setTypeCounts.all})</option>
+          <option value="set_only">סטים ({facets.setTypeCounts.set_only})</option>
+          <option value="single_only">בודדים ({facets.setTypeCounts.single_only})</option>
         </select>
-        <select
+
+        <SearchableSelect
+          id="mobile-filter-specific-set"
+          title={t("search.filterSpecificSetLabel")}
+          ariaLabel={t("search.filterSpecificSetLabel")}
+          value={specificSetFilter}
+          onChange={(val) => applyCascadingFilterChange("specificSet", val)}
+          allLabel={t("mobile.filterAllSets")}
+          allValue="all"
+          allCount={facets.specificSetOptions.length}
+          options={facets.specificSetOptions}
+          className="sm:min-w-[160px]"
+        />
+
+        <SearchableSelect
+          id="mobile-filter-category"
+          title={t("search.filterCategoryLabel")}
+          ariaLabel={t("search.filterCategoryLabel")}
           value={categoryFilter}
-          onChange={(e) => setCategoryFilter(e.target.value)}
-          aria-label="סינון לפי קטגוריה"
-          className="min-h-[44px] max-w-[170px] rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] px-2.5 text-xs font-semibold text-[var(--otzar-text)] outline-none"
-        >
-          <option value="all">כל הקטגוריות</option>
-          {categories.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
-        <select
+          onChange={(val) => applyCascadingFilterChange("category", val)}
+          allLabel={t("mobile.filterAllCategories")}
+          allValue="all"
+          allCount={facets.categoryOptions.length}
+          options={facets.categoryOptions}
+          className="sm:min-w-[155px]"
+        />
+
+        <SearchableSelect
+          id="mobile-filter-author"
+          title={t("search.filterAuthorLabel")}
+          ariaLabel={t("search.filterAuthorLabel")}
           value={authorFilter}
-          onChange={(e) => setAuthorFilter(e.target.value)}
-          aria-label="סינון לפי מחבר"
-          className="min-h-[44px] max-w-[200px] rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] px-2.5 text-xs font-semibold text-[var(--otzar-text)] outline-none"
-        >
-          <option value="all">כל המחברים</option>
-          {authorsFilterOptions.multiCount > 0 && (
-            <option value="__multi__">מספר מחברים ({authorsFilterOptions.multiCount})</option>
-          )}
-          {authorsFilterOptions.opts.map((a) => (
-            <option key={a.key} value={a.key}>
-              {a.label} ({a.count})
-            </option>
-          ))}
-        </select>
+          onChange={(val) => applyCascadingFilterChange("author", val)}
+          allLabel={t("mobile.filterAllAuthors")}
+          allValue="all"
+          allCount={facets.setTypeCounts.all}
+          options={[
+            ...(facets.authorOptions.multiCount > 0 || authorFilter === "__multi__"
+              ? [{ value: "__multi__", label: "מספר מחברים", count: facets.authorOptions.multiCount }]
+              : []),
+            ...facets.authorOptions.opts,
+          ]}
+          className="sm:min-w-[165px]"
+        />
+
+        {activeFacetFilterCount > 0 && (
+          <button
+            type="button"
+            onClick={resetAllMobileFilters}
+            className="min-h-[44px] rounded-xl border border-[var(--otzar-accent)]/40 bg-[var(--otzar-surface)] px-3 text-xs font-bold text-[var(--otzar-accent)] active:scale-[0.98]"
+          >
+            {t("mobile.filterResetAll", { count: activeFacetFilterCount })}
+          </button>
+        )}
       </div>
+
+      {filterResetToast && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-2 rounded-xl border border-[var(--otzar-border)] bg-[var(--otzar-surface)] px-3 py-2 text-xs text-[var(--otzar-text-muted)]"
+        >
+          <span>{filterResetToast}</span>
+          <button
+            type="button"
+            onClick={() => setFilterResetToast(null)}
+            aria-label={t("common.close")}
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--otzar-text-muted)]"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Responsive Content: Map + Results */}
       <div className={showMap ? "grid gap-4 lg:grid-cols-12" : "space-y-3"}>
@@ -422,7 +582,7 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
               {selectedCabinet && (
                 <button
                   type="button"
-                  onClick={() => setSelectedCabinetId(null)}
+                  onClick={() => applyCascadingFilterChange("cabinet", "all")}
                   className="font-semibold text-[var(--otzar-accent)]"
                 >
                   נקה בחירה ({selectedCabinet.code})
@@ -435,7 +595,7 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
               highlightedCabinetId={selectedCabinetId}
               entrance={meta.map_entrance}
               onSelectCabinet={(cab) =>
-                setSelectedCabinetId((prev) => (prev === cab.sync_id ? null : cab.sync_id))
+                applyCascadingFilterChange("cabinet", selectedCabinetId === cab.sync_id ? "all" : cab.sync_id)
               }
             />
           </div>
@@ -451,7 +611,7 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
             {selectedCabinet && (
               <button
                 type="button"
-                onClick={() => setSelectedCabinetId(null)}
+                onClick={() => applyCascadingFilterChange("cabinet", "all")}
                 className="font-semibold text-[var(--otzar-accent)]"
               >
                 הצג הכל

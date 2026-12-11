@@ -4,6 +4,7 @@ import type { BookDoc, CabinetDoc, UnifiedShelfDoc } from "../../types.ts";
 import { buildCabinetShelfSyncId } from "../../../shared/torah/shelfModel.ts";
 import { buildShelfLocationKey, computeStaleShelfStatuses } from "../../../shared/torah/measuredShelfStale.ts";
 import { formatRelayShelfLabel } from "./relaySessionStorage.ts";
+import { SearchableSelect } from "../SearchableSelect.tsx";
 
 interface AiRelayShelfSelectStepProps {
   cabinets: CabinetDoc[];
@@ -147,18 +148,19 @@ export const AiRelayShelfSelectStep: React.FC<AiRelayShelfSelectStepProps> = ({
             >
               בחר ארון
             </label>
-            <select
+            <SearchableSelect
               id="relay-step1-cabinet-select"
+              title="בחר ארון"
+              ariaLabel="בחר ארון"
               value={selectedCabinet?.sync_id || ""}
-              onChange={(e) => onSelectCabinet(e.target.value)}
-              className="w-full min-h-[46px] rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] px-3 text-sm font-bold text-[var(--otzar-text)] outline-none focus:border-[var(--otzar-accent)]"
-            >
-              {cabinets.map((cab) => (
-                <option key={cab.sync_id} value={cab.sync_id}>
-                  ארון {cab.code}{cab.main_subject ? ` — ${cab.main_subject}` : ""}
-                </option>
-              ))}
-            </select>
+              onChange={onSelectCabinet}
+              options={cabinets.map((cab) => ({
+                value: cab.sync_id,
+                label: cab.main_subject ? `ארון ${cab.code} — ${cab.main_subject}` : `ארון ${cab.code}`,
+                keywords: `${cab.code} ${cab.main_subject || ""}`,
+              }))}
+              buttonClassName="!min-h-[46px] !bg-[var(--otzar-bg)] !text-sm !font-bold"
+            />
           </div>
 
           {/* Quick Shelf Buttons 1..N + Roof */}

@@ -79,6 +79,7 @@ export interface BookDoc {
   shelf_number: number | null;
   notes: string;
   status: "available" | "loaned" | "reference" | "lost" | string;
+  location_updated_at?: string;
   updated_at: string;
   deleted_at: string | null;
   normalized_search?: string;
@@ -151,6 +152,7 @@ export interface RelaySentItem {
   presetSetName?: string;
   titleImagesCount?: number;
   copiesCount?: number;
+  shelfMeasuredAt?: string | null;
 }
 
 export interface SyncSnapshot {

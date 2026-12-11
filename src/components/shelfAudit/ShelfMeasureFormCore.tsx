@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { CheckCircle2, Mic, RotateCcw } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Mic, RotateCcw } from "lucide-react";
 import type { CabinetDoc, LibraryMetaDoc, UnifiedShelfDoc } from "../../types.ts";
 import { listenHebrewNumberOnce } from "../../lib/speechRecognition.ts";
 import { useStrings } from "../../lib/stringsContext.tsx";
@@ -46,6 +46,8 @@ export interface ShelfMeasureFormCoreProps {
     widthCm: number;
     shelfType?: ShelfType;
   }) => Promise<UnifiedShelfDoc>;
+  staleAdditionsCount?: number;
+  onMarkFull?: () => Promise<UnifiedShelfDoc | void>;
   onSaved?: (info: {
     cabinet: CabinetDoc;
     shelfNumber: number;
@@ -53,6 +55,7 @@ export interface ShelfMeasureFormCoreProps {
     standingCm: number;
     lyingCm: number;
     totalCm: number;
+    measuredAt: string;
   }) => void;
   onResetDone?: (msg: string) => void;
 }
@@ -70,6 +73,8 @@ export const ShelfMeasureFormCore: React.FC<ShelfMeasureFormCoreProps> = ({
   externalFeedback,
   onClearExternalFeedback,
   onSaveShelf,
+  staleAdditionsCount = 0,
+  onMarkFull,
   onResetShelf,
   onSaved,
   onResetDone,
@@ -82,6 +87,7 @@ export const ShelfMeasureFormCore: React.FC<ShelfMeasureFormCoreProps> = ({
   const [standingCmText, setStandingCmText] = useState<string>("");
   const [lyingCmText, setLyingCmText] = useState<string>("0");
   const [saving, setSaving] = useState<boolean>(false);
+  const [markingFull, setMarkingFull] = useState<boolean>(false);
   const [resetting, setResetting] = useState<boolean>(false);
   const [listeningField, setListeningField] = useState<"width" | "free" | "standing" | "lying" | null>(null);
   const [localFeedback, setLocalFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
@@ -221,7 +227,7 @@ export const ShelfMeasureFormCore: React.FC<ShelfMeasureFormCoreProps> = ({
     setLocalFeedback(null);
     onClearExternalFeedback?.();
     try {
-      await onSaveShelf({
+      const savedDoc = await onSaveShelf({
         cabinetSyncId: cabinet.sync_id,
         cabinetCode: cabinet.code,
         shelfNumber,
@@ -236,9 +242,10 @@ export const ShelfMeasureFormCore: React.FC<ShelfMeasureFormCoreProps> = ({
         cabinet,
         shelfNumber,
         shelfType,
-        standingCm: previewStandingCm,
-        lyingCm: parsedLyingCm,
-        totalCm: previewTotalCm,
+        standingCm: savedDoc?.standing_cm ?? previewStandingCm,
+        lyingCm: savedDoc?.lying_cm ?? parsedLyingCm,
+        totalCm: Math.round(((savedDoc?.standing_cm ?? previewStandingCm) + (savedDoc?.lying_cm ?? parsedLyingCm)) * 10) / 10,
+        measuredAt: String(savedDoc?.measured_at || savedDoc?.updated_at || new Date().toISOString()),
       });
     } catch (err: unknown) {
       setLocalFeedback({
@@ -279,10 +286,66 @@ export const ShelfMeasureFormCore: React.FC<ShelfMeasureFormCoreProps> = ({
     }
   };
 
+  const handleOneClickMarkFull = async () => {
+    if (!cabinet || !connected || !onMarkFull) return;
+    setMarkingFull(true);
+    setLocalFeedback(null);
+    onClearExternalFeedback?.();
+    try {
+      const updated = await onMarkFull();
+      const preservedLying = updated ? Number(updated.lying_cm) || 0 : currentSavedDoc ? Number(currentSavedDoc.lying_cm) || 0 : 0;
+      const totalWidth = updated ? Number(updated.width_cm) || parsedWidthCm : parsedWidthCm;
+      setShelfType("standard");
+      setFreeCmText("0");
+      setLyingCmText(String(preservedLying));
+      onSaved?.({
+        cabinet,
+        shelfNumber,
+        shelfType: "standard",
+        standingCm: updated ? Number(updated.standing_cm) || totalWidth : totalWidth,
+        lyingCm: preservedLying,
+        totalCm: Math.round((totalWidth + preservedLying) * 10) / 10,
+        measuredAt: String(updated?.measured_at || updated?.updated_at || new Date().toISOString()),
+      });
+    } catch (err: unknown) {
+      setLocalFeedback({
+        kind: "err",
+        text: err instanceof Error ? err.message : "סימון מדף כמלא נכשל",
+      });
+    } finally {
+      setMarkingFull(false);
+    }
+  };
+
   const activeFeedback = localFeedback || externalFeedback || null;
 
   return (
     <>
+      {staleAdditionsCount > 0 && (
+        <div className="rounded-2xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/35 dark:text-amber-100 space-y-2">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <div className="space-y-0.5">
+              <p className="font-bold">מדף זה לבדיקה חוזרת</p>
+              <p className="text-[11px] leading-relaxed">
+                {staleAdditionsCount === 1
+                  ? "נוסף ספר 1 למדף זה לאחר המדידה האחרונה."
+                  : `נוספו ${staleAdditionsCount} ספרים למדף זה לאחר המדידה האחרונה.`}
+              </p>
+            </div>
+          </div>
+          {onMarkFull && (
+            <button
+              type="button"
+              disabled={markingFull || saving || !connected || !cabinet}
+              onClick={() => void handleOneClickMarkFull()}
+              className="w-full min-h-[40px] rounded-xl border border-emerald-400 bg-emerald-600 px-3 text-xs font-bold text-white shadow-xs active:scale-[0.99] disabled:opacity-50"
+            >
+              {markingFull ? "מסמן כמלא..." : "סמן כמלא (0 פנוי)"}
+            </button>
+          )}
+        </div>
+      )}
       {activeFeedback && (
         <div
           className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold ${

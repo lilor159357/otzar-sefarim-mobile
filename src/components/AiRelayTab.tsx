@@ -19,6 +19,7 @@ import {
 import type { BookDoc, CabinetDoc, LibraryMetaDoc, RelaySentItem, UnifiedShelfDoc } from "../types.ts";
 import type { ShelfType } from "../../shared/torah/shelfModel.ts";
 import { resolveContinueSetMetadataOnly } from "../../shared/torah/continueSetLocation.ts";
+import { buildShelfLocationKey, computeStaleShelfStatuses } from "../../shared/torah/measuredShelfStale.ts";
 import { compressImageDataUrl, compressBatchForRelay, type CompressedCapture } from "../lib/imageCompress.ts";
 import {
   clearRelayHistoryItems,
@@ -56,8 +57,14 @@ interface AiRelayTabProps {
     presetSetName?: string | null;
     titleImagesCount?: number;
     copiesCount?: number;
+    shelfMeasuredAt?: string | null;
     onPickedUp?: (relayId: string) => void;
   }) => Promise<string>;
+  onMarkShelfFull?: (params: {
+    cabinetSyncId: string;
+    cabinetCode?: string;
+    shelfNumber: number;
+  }) => Promise<UnifiedShelfDoc>;
   onSaveShelf: (params: {
     cabinetSyncId: string;
     cabinetCode?: string;
@@ -107,6 +114,7 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
   meta,
   connected,
   onSendRelay,
+  onMarkShelfFull,
   onSaveShelf,
   onResetShelf,
   onOpenShelfAudit,
@@ -129,6 +137,21 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
   const [presetSetName, setPresetSetName] = useState<string>(initialSession.presetSetName);
   const [cabinetSyncId, setCabinetSyncId] = useState<string>(initialSession.cabinetSyncId);
   const [shelfNumber, setShelfNumber] = useState<number>(initialSession.shelfNumber);
+  const [sessionMeasuredCabinetSyncId, setSessionMeasuredCabinetSyncId] = useState<string>(
+    initialSession.sessionMeasuredCabinetSyncId
+  );
+  const [sessionMeasuredShelfNumber, setSessionMeasuredShelfNumber] = useState<number | null>(
+    initialSession.sessionMeasuredShelfNumber
+  );
+  const [sessionMeasuredAt, setSessionMeasuredAt] = useState<string | null>(
+    initialSession.sessionMeasuredAt
+  );
+
+  const clearSessionMeasured = () => {
+    setSessionMeasuredCabinetSyncId("");
+    setSessionMeasuredShelfNumber(null);
+    setSessionMeasuredAt(null);
+  };
 
   const [showExistingPicker, setShowExistingPicker] = useState(false);
   const [existingFilter, setExistingFilter] = useState("");
@@ -164,6 +187,9 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
         cabinetSyncId,
         shelfNumber,
         editMeasureFromCapture,
+        sessionMeasuredCabinetSyncId,
+        sessionMeasuredShelfNumber,
+        sessionMeasuredAt,
       },
       cabinets
     );
@@ -172,6 +198,7 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
       setCabinetSyncId(next.cabinetSyncId);
       setShelfNumber(next.shelfNumber);
       setEditMeasureFromCapture(false);
+      clearSessionMeasured();
       setFeedback({
         type: "err",
         text: "הארון או המדף השמורים מהסשן הקודם אינם קיימים עוד — אנא בחר מדף מחדש.",
@@ -190,6 +217,9 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
     cabinetSyncId,
     shelfNumber,
     editMeasureFromCapture,
+    sessionMeasuredCabinetSyncId,
+    sessionMeasuredShelfNumber,
+    sessionMeasuredAt,
   });
   latestSessionSnapshotRef.current = {
     workflowStep,
@@ -201,6 +231,9 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
     cabinetSyncId,
     shelfNumber,
     editMeasureFromCapture,
+    sessionMeasuredCabinetSyncId,
+    sessionMeasuredShelfNumber,
+    sessionMeasuredAt,
   };
 
   useEffect(() => {
@@ -227,6 +260,9 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
     cabinetSyncId,
     shelfNumber,
     editMeasureFromCapture,
+    sessionMeasuredCabinetSyncId,
+    sessionMeasuredShelfNumber,
+    sessionMeasuredAt,
   ]);
 
   useEffect(() => {
@@ -281,6 +317,41 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
   }, [existingSets, presetSetName]);
 
   const selectedCabinet = cabinets.find((c) => c.sync_id === cabinetSyncId) || null;
+
+  const staleStatuses = useMemo(
+    () =>
+      computeStaleShelfStatuses(
+        cabinetShelves.map((s) => ({
+          cabinetRef: s.cabinet_sync_id,
+          shelfNumber: s.shelf_number,
+          measuredAt: s.measured_at,
+          shelfType: s.shelf_type,
+          widthCm: s.width_cm,
+          standingCm: s.standing_cm,
+          lyingCm: s.lying_cm,
+        })),
+        books.map((b) => ({
+          cabinetRef: b.cabinet_sync_id,
+          shelfNumber: b.shelf_number,
+          location_updated_at: b.location_updated_at || b.updated_at || null,
+          deleted_at: b.deleted_at,
+        }))
+      ),
+    [cabinetShelves, books]
+  );
+
+  const activeShelfStaleAdditionsCount = useMemo(() => {
+    if (!selectedCabinet) return 0;
+    const key = buildShelfLocationKey(selectedCabinet.sync_id, shelfNumber);
+    return (key ? staleStatuses.byKey.get(key)?.addedBooksCount : 0) ?? 0;
+  }, [selectedCabinet, shelfNumber, staleStatuses]);
+
+  const activeSessionMeasuredAt = useMemo(() => {
+    if (!selectedCabinet || !sessionMeasuredAt) return null;
+    if (sessionMeasuredCabinetSyncId !== selectedCabinet.sync_id) return null;
+    if (sessionMeasuredShelfNumber !== shelfNumber) return null;
+    return sessionMeasuredAt;
+  }, [selectedCabinet, sessionMeasuredCabinetSyncId, sessionMeasuredShelfNumber, shelfNumber, sessionMeasuredAt]);
 
   const matchedSetLocationCheck = useMemo(() => {
     if (!matchedExistingSet) return null;
@@ -463,6 +534,7 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
               isShelfSet: false,
               presetSetName: presetSetName.trim(),
               copiesCount: safeCopies,
+              shelfMeasuredAt: activeSessionMeasuredAt,
               onPickedUp: (pickedId) => markRelayHistoryPickedUp(pickedId),
             });
             newEntries.push({
@@ -476,6 +548,7 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
               isShelfSet: false,
               presetSetName: presetSetName.trim() || undefined,
               copiesCount: safeCopies > 1 ? safeCopies : undefined,
+              shelfMeasuredAt: activeSessionMeasuredAt,
             });
           }
         } catch (loopErr) {
@@ -512,6 +585,7 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
         presetSetName: (isShelf || stickySetEnabled) ? presetSetName.trim() : "",
         titleImagesCount: isShelf ? shelfTitlePhotos.length : undefined,
         copiesCount: safeCopies,
+        shelfMeasuredAt: activeSessionMeasuredAt,
         onPickedUp: (pickedId) => markRelayHistoryPickedUp(pickedId),
       });
 
@@ -527,6 +601,7 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
         presetSetName: presetSetName.trim() || undefined,
         titleImagesCount: isShelf ? shelfTitlePhotos.length : undefined,
         copiesCount: safeCopies > 1 ? safeCopies : undefined,
+        shelfMeasuredAt: activeSessionMeasuredAt,
       };
       prependRelayHistoryItems([entry]);
       setCopiesCount(1);
@@ -547,6 +622,9 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
         cabinetSyncId,
         shelfNumber,
         editMeasureFromCapture,
+        sessionMeasuredCabinetSyncId,
+        sessionMeasuredShelfNumber,
+        sessionMeasuredAt,
       });
       const keptInfo: string[] = [];
       if (presetSetName.trim()) keptInfo.push(`סט "${presetSetName.trim()}"`);
@@ -683,14 +761,18 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
         <AiRelayShelfSelectStep
           cabinets={cabinets}
           cabinetShelves={cabinetShelves}
+          books={books}
+          connected={connected}
           cabinetSyncId={selectedCabinet?.sync_id || cabinetSyncId}
           shelfNumber={shelfNumber}
           onSelectCabinet={(nextId) => {
+            clearSessionMeasured();
             setCabinetSyncId(nextId);
             setShelfNumber(1);
             setFeedback(null);
           }}
           onSelectShelf={(nextShelf) => {
+            clearSessionMeasured();
             setShelfNumber(nextShelf);
             setFeedback(null);
           }}
@@ -706,10 +788,26 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
             if (!selectedCabinet && cabinets[0]) {
               setCabinetSyncId(cabinets[0].sync_id);
             }
+            clearSessionMeasured();
             setEditMeasureFromCapture(false);
             setFeedback(null);
             setWorkflowStep("capture");
           }}
+          onMarkShelfFull={
+            onMarkShelfFull
+              ? async (cab, sh) => {
+                  await onMarkShelfFull({
+                    cabinetSyncId: cab.sync_id,
+                    cabinetCode: cab.code,
+                    shelfNumber: sh,
+                  });
+                  setFeedback({
+                    type: "ok",
+                    text: `${formatRelayShelfLabel(sh, cab.shelves_count)} בארון ${cab.code} סומן כמלא (0 פנוי).`,
+                  });
+                }
+              : undefined
+          }
           onOpenQuickMeasure={onOpenQuickMeasure}
           onOpenShelfAudit={onOpenShelfAudit}
         />
@@ -726,17 +824,35 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
         meta={meta}
         connected={connected}
         editFromCapture={editMeasureFromCapture}
+        staleAdditionsCount={activeShelfStaleAdditionsCount}
+        onMarkShelfFull={
+          onMarkShelfFull && selectedCabinet
+            ? () =>
+                onMarkShelfFull({
+                  cabinetSyncId: selectedCabinet.sync_id,
+                  cabinetCode: selectedCabinet.code,
+                  shelfNumber,
+                })
+            : undefined
+        }
         onChangeShelf={() => {
+          clearSessionMeasured();
           setEditMeasureFromCapture(false);
           setFeedback(null);
           setWorkflowStep("select-shelf");
         }}
         onSkipToCapture={() => {
+          if (!editMeasureFromCapture) {
+            clearSessionMeasured();
+          }
           setEditMeasureFromCapture(false);
           setFeedback(null);
           setWorkflowStep("capture");
         }}
         onSavedAndContinue={(info) => {
+          setSessionMeasuredCabinetSyncId(info.cabinet.sync_id);
+          setSessionMeasuredShelfNumber(info.shelfNumber);
+          setSessionMeasuredAt(info.measuredAt);
           setEditMeasureFromCapture(false);
           setWorkflowStep("capture");
           setFeedback({
@@ -745,7 +861,11 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
           });
         }}
         onSaveShelf={onSaveShelf}
-        onResetShelf={onResetShelf}
+        onResetShelf={async (params) => {
+          const resetDoc = await onResetShelf(params);
+          clearSessionMeasured();
+          return resetDoc;
+        }}
       />
     );
   }
@@ -757,6 +877,26 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
         shelfNumber={shelfNumber}
         cabinetShelves={cabinetShelves}
         unsentPhotoCount={unsentPhotoCount}
+        staleAdditionsCount={activeShelfStaleAdditionsCount}
+        connected={connected}
+        onMarkShelfFull={
+          onMarkShelfFull
+            ? async () => {
+                const updated = await onMarkShelfFull({
+                  cabinetSyncId: selectedCabinet.sync_id,
+                  cabinetCode: selectedCabinet.code,
+                  shelfNumber,
+                });
+                setSessionMeasuredCabinetSyncId(selectedCabinet.sync_id);
+                setSessionMeasuredShelfNumber(shelfNumber);
+                setSessionMeasuredAt(String(updated.measured_at || updated.updated_at || new Date().toISOString()));
+                setFeedback({
+                  type: "ok",
+                  text: `${formatRelayShelfLabel(shelfNumber, selectedCabinet.shelves_count)} בארון ${selectedCabinet.code} סומן כמלא (0 פנוי).`,
+                });
+              }
+            : undefined
+        }
         onEditMeasure={() => {
           setEditMeasureFromCapture(true);
           setFeedback(null);
@@ -764,12 +904,14 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
         }}
         onClearUnsentPhotos={clearUnsentPhotos}
         onFinishOrChangeShelf={() => {
+          clearSessionMeasured();
           setEditMeasureFromCapture(false);
           setFeedback(null);
           setWorkflowStep("select-shelf");
         }}
         onNextShelf={() => {
           const target = computeNextShelfTarget(shelfNumber, selectedCabinet.shelves_count);
+          clearSessionMeasured();
           setEditMeasureFromCapture(false);
           if (target.reachedCabinetEnd) {
             setShelfNumber(1);

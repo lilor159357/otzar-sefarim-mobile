@@ -489,6 +489,7 @@ export function App() {
               meta={data.meta}
               connected={sync.connected}
               onSendRelay={(params) => client.sendRelayPhotos(params)}
+              onMarkShelfFull={(params) => client.markCabinetShelfFull(params)}
               onSaveShelf={(params) => client.saveCabinetShelfMeasure(params)}
               onResetShelf={(params) => client.resetCabinetShelfMeasure(params)}
               onOpenShelfAudit={() => setShelfAuditOpen(true)}
@@ -541,9 +542,11 @@ export function App() {
             open={quickMeasureOpen}
             cabinets={data.cabinets}
             cabinetShelves={data.cabinetShelves}
+            books={data.books}
             meta={data.meta}
             connected={sync.connected}
             onClose={() => setQuickMeasureOpen(false)}
+            onMarkShelfFull={(params) => client.markCabinetShelfFull(params)}
             onSaveShelf={(params) => client.saveCabinetShelfMeasure(params)}
             onResetShelf={(params) => client.resetCabinetShelfMeasure(params)}
           />

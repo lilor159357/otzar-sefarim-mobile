@@ -40,6 +40,7 @@ export interface SendRelayPhotosInput {
   presetSetName?: string | null;
   titleImagesCount?: number;
   copiesCount?: number;
+  shelfMeasuredAt?: string | null;
   onPickedUp?: (relayId: string) => void;
   registerCleanup: (fn: () => void) => void;
   unregisterCleanup: (fn: () => void) => void;
@@ -207,6 +208,9 @@ export async function sendRelayPhotosWithReliability(input: SendRelayPhotosInput
         is_shelf_set: Boolean(input.isShelfSet),
         preset_set_name: input.presetSetName || "",
         copies_count: safeCopies,
+        ...(typeof input.shelfMeasuredAt === "string" && input.shelfMeasuredAt.trim()
+          ? { shelf_measured_at: input.shelfMeasuredAt.trim() }
+          : {}),
         ...(typeof input.titleImagesCount === "number"
           ? { title_images_count: Math.max(0, Math.round(input.titleImagesCount)) }
           : {}),
@@ -244,6 +248,9 @@ export async function sendRelayPhotosWithReliability(input: SendRelayPhotosInput
         is_shelf_set: Boolean(input.isShelfSet),
         preset_set_name: input.presetSetName || "",
         ...(idx === 0 ? { copies_count: safeCopies } : {}),
+        ...(typeof input.shelfMeasuredAt === "string" && input.shelfMeasuredAt.trim()
+          ? { shelf_measured_at: input.shelfMeasuredAt.trim() }
+          : {}),
         ...(typeof input.titleImagesCount === "number"
           ? { title_images_count: Math.max(0, Math.round(input.titleImagesCount)) }
           : {}),

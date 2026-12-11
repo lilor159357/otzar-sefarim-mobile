@@ -1,4 +1,5 @@
 import type { CabinetDoc } from "../../types.ts";
+import { parseIsoTimestampMs } from "../../../shared/torah/measuredShelfStale.ts";
 
 export type RelayWorkflowStep = "select-shelf" | "measure-shelf" | "capture";
 
@@ -12,6 +13,9 @@ export interface PersistedRelaySession {
   cabinetSyncId: string;
   shelfNumber: number;
   editMeasureFromCapture: boolean;
+  sessionMeasuredCabinetSyncId: string;
+  sessionMeasuredShelfNumber: number | null;
+  sessionMeasuredAt: string | null;
 }
 
 interface RawPersistedRelaySession {
@@ -26,6 +30,10 @@ interface RawPersistedRelaySession {
   cabinetSyncIdCodes?: unknown;
   shelfNumber?: unknown;
   editMeasureFromCapture?: unknown;
+  sessionMeasuredCabinetSyncId?: unknown;
+  sessionMeasuredCabinetSyncIdCodes?: unknown;
+  sessionMeasuredShelfNumber?: unknown;
+  sessionMeasuredAt?: unknown;
 }
 
 export const RELAY_SESSION_STORAGE_KEY = "otzar_mobile_sticky_set_v1";
@@ -60,6 +68,9 @@ export function loadPersistedRelaySession(): PersistedRelaySession {
     cabinetSyncId: "",
     shelfNumber: 1,
     editMeasureFromCapture: false,
+    sessionMeasuredCabinetSyncId: "",
+    sessionMeasuredShelfNumber: null,
+    sessionMeasuredAt: null,
   };
   try {
     const raw = localStorage.getItem(RELAY_SESSION_STORAGE_KEY);
@@ -86,6 +97,21 @@ export function loadPersistedRelaySession(): PersistedRelaySession {
         : "select-shelf";
 
     const safeCab = decodedCabinetId;
+    const safeShelf = Number.isFinite(shelfNum) && shelfNum >= 1 ? Math.floor(shelfNum) : 1;
+    const decodedMeasuredCab = Array.isArray(src.sessionMeasuredCabinetSyncIdCodes)
+      ? decodeTextCodes(src.sessionMeasuredCabinetSyncIdCodes).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64)
+      : typeof src.sessionMeasuredCabinetSyncId === "string"
+      ? src.sessionMeasuredCabinetSyncId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64)
+      : "";
+    const rawMeasuredShelf = Number(src.sessionMeasuredShelfNumber);
+    const parsedMeasuredAtMs = parseIsoTimestampMs(src.sessionMeasuredAt);
+    const hasValidMeasuredTarget =
+      Boolean(safeCab) &&
+      decodedMeasuredCab === safeCab &&
+      Number.isFinite(rawMeasuredShelf) &&
+      Math.floor(rawMeasuredShelf) === safeShelf &&
+      parsedMeasuredAtMs !== null;
+
     return {
       workflowStep: safeCab ? step : "select-shelf",
       captureMode: src.captureMode === "shelf-set" ? "shelf-set" : "standard",
@@ -97,8 +123,11 @@ export function loadPersistedRelaySession(): PersistedRelaySession {
       stickyBatchCount: Number.isFinite(batchNum) ? Math.max(0, Math.floor(batchNum)) : 0,
       presetSetName: decodedName,
       cabinetSyncId: safeCab,
-      shelfNumber: Number.isFinite(shelfNum) && shelfNum >= 1 ? Math.floor(shelfNum) : 1,
+      shelfNumber: safeShelf,
       editMeasureFromCapture: Boolean(src.editMeasureFromCapture) && step === "measure-shelf",
+      sessionMeasuredCabinetSyncId: hasValidMeasuredTarget ? decodedMeasuredCab : "",
+      sessionMeasuredShelfNumber: hasValidMeasuredTarget ? Math.floor(rawMeasuredShelf) : null,
+      sessionMeasuredAt: hasValidMeasuredTarget && parsedMeasuredAtMs !== null ? new Date(parsedMeasuredAtMs).toISOString() : null,
     };
   } catch {
     return fallback;
@@ -120,6 +149,9 @@ export function savePersistedRelaySession(session: PersistedRelaySession): void 
       shelfNumber: Number.isFinite(session.shelfNumber) ? Math.max(1, Math.floor(session.shelfNumber)) : 1,
       useShelf: true,
       editMeasureFromCapture: Boolean(session.editMeasureFromCapture),
+      sessionMeasuredCabinetSyncIdCodes: encodeTextCodes(String(session.sessionMeasuredCabinetSyncId || "")),
+      sessionMeasuredShelfNumber: session.sessionMeasuredShelfNumber ?? null,
+      sessionMeasuredAt: session.sessionMeasuredAt ?? null,
     };
     localStorage.setItem(RELAY_SESSION_STORAGE_KEY, JSON.stringify(payload));
   } catch {
@@ -166,6 +198,9 @@ export function sanitizeRelaySessionWithCabinets(
         cabinetSyncId: cabinets[0]?.sync_id || "",
         shelfNumber: 1,
         editMeasureFromCapture: false,
+        sessionMeasuredCabinetSyncId: "",
+        sessionMeasuredShelfNumber: null,
+        sessionMeasuredAt: null,
       },
       staleResetReason: "cabinet_missing",
     };
@@ -178,6 +213,9 @@ export function sanitizeRelaySessionWithCabinets(
         workflowStep: "select-shelf",
         shelfNumber: 1,
         editMeasureFromCapture: false,
+        sessionMeasuredCabinetSyncId: "",
+        sessionMeasuredShelfNumber: null,
+        sessionMeasuredAt: null,
       },
       staleResetReason: "shelf_out_of_range",
     };

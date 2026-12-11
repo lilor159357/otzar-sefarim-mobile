@@ -30,9 +30,10 @@ import {
   saveRelayHistoryToStorage,
 } from "./relayHistoryStore.ts";
 import { sanitizeBookDisplayLayoutConfig } from "../../shared/torah/volumeAndCoverage.ts";
-import { parseSideWallMode } from "../../shared/torah/cabinetCapacity.ts";
+import { getEffectiveShelfWidthCm, parseSideWallMode } from "../../shared/torah/cabinetCapacity.ts";
 import {
   buildCabinetShelfSyncId,
+  buildMarkShelfFullMeasureParams,
   buildResetShelfPayload,
   buildUnifiedShelfWritePayload,
   normalizeShelfNumber,
@@ -578,6 +579,11 @@ export class MobileOtzarClient {
         shelf_number: raw.shelf_number != null ? Number(raw.shelf_number) : null,
         notes: String(raw.notes || ""),
         status: String(raw.status || "available"),
+        location_updated_at: raw.location_updated_at
+          ? String(raw.location_updated_at)
+          : raw.created_at
+          ? String(raw.created_at)
+          : updatedAt,
         updated_at: updatedAt,
         deleted_at: deletedAt,
         normalized_search: raw.normalized_search ? String(raw.normalized_search) : undefined,
@@ -889,6 +895,7 @@ export class MobileOtzarClient {
     presetSetName?: string | null;
     titleImagesCount?: number;
     copiesCount?: number;
+    shelfMeasuredAt?: string | null;
     onPickedUp?: (relayId: string) => void;
   }): Promise<string> {
     if (!this.firestore) {
@@ -907,6 +914,7 @@ export class MobileOtzarClient {
       presetSetName: params.presetSetName,
       titleImagesCount: params.titleImagesCount,
       copiesCount: params.copiesCount,
+      shelfMeasuredAt: params.shelfMeasuredAt,
       onPickedUp: params.onPickedUp,
       registerCleanup: (fn) => {
         this.unsubscribers.push(fn);
@@ -1161,6 +1169,69 @@ export class MobileOtzarClient {
     saveMobileCache(this.cache);
     this.onChange();
     return payload;
+  }
+
+  public async markCabinetShelfFull(params: {
+    cabinetSyncId: string;
+    cabinetCode?: string;
+    shelfNumber: number;
+    widthCm?: number | null;
+  }): Promise<UnifiedShelfDoc> {
+    await this.ensureCacheHydrated();
+    if (!this.firestore) throw new Error("Firebase אינו מחובר");
+    if (!this.cache.cabinet_shelves) this.cache.cabinet_shelves = {};
+
+    const shelfNum = normalizeShelfNumber(params.shelfNumber);
+    const existing = Object.values(this.cache.cabinet_shelves).find(
+      (s) => !s.deleted_at && s.cabinet_sync_id === params.cabinetSyncId && s.shelf_number === shelfNum
+    );
+    const cab = this.cache.cabinets[params.cabinetSyncId];
+    const fallbackWidth =
+      existing && Number(existing.width_cm) > 0
+        ? Number(existing.width_cm)
+        : cab
+        ? getEffectiveShelfWidthCm(
+            {
+              width_cm: cab.width_cm,
+              height_cm: cab.height_cm,
+              shelves_count: cab.shelves_count,
+              wall_thickness_cm: cab.wall_thickness_cm,
+              shelf_thickness_cm: cab.shelf_thickness_cm,
+              internal_dividers: cab.internal_dividers,
+              left_wall_mode: parseSideWallMode(cab.left_wall_mode),
+              right_wall_mode: parseSideWallMode(cab.right_wall_mode),
+              shelf_widths_json: cab.shelf_widths_json,
+            },
+            shelfNum,
+            {
+              default_wall_thickness_cm: this.cache.meta.default_wall_thickness_cm ?? 2,
+              default_shelf_thickness_cm: this.cache.meta.default_shelf_thickness_cm ?? 2,
+              default_cabinet_height_cm: this.cache.meta.default_cabinet_height_cm ?? null,
+            }
+          ).widthCm
+        : 116;
+    const chosenWidth =
+      params.widthCm != null && Number.isFinite(Number(params.widthCm)) && Number(params.widthCm) > 0
+        ? Number(params.widthCm)
+        : fallbackWidth;
+
+    const fullParams = buildMarkShelfFullMeasureParams({
+      cabinetSyncId: params.cabinetSyncId,
+      cabinetCode: params.cabinetCode || cab?.code,
+      shelfNumber: shelfNum,
+      widthCm: chosenWidth,
+      lyingCm: existing ? Number(existing.lying_cm) || 0 : 0,
+    });
+
+    return this.saveCabinetShelfMeasure({
+      cabinetSyncId: fullParams.cabinetSyncId,
+      cabinetCode: fullParams.cabinetCode,
+      shelfNumber: fullParams.shelfNumber,
+      shelfType: "standard",
+      widthCm: fullParams.widthCm,
+      freeCm: 0,
+      lyingCm: fullParams.lyingCm ?? 0,
+    });
   }
 
   public async resetCabinetShelfMeasure(params: {

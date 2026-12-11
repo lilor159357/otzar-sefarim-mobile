@@ -19,7 +19,10 @@ interface AiRelayMeasureStepProps {
     shelfNumber: number;
     shelfType: ShelfType;
     totalCm: number;
+    measuredAt: string;
   }) => void;
+  staleAdditionsCount?: number;
+  onMarkShelfFull?: () => Promise<UnifiedShelfDoc | void>;
   onSaveShelf: (params: {
     cabinetSyncId: string;
     cabinetCode?: string;
@@ -49,6 +52,8 @@ export const AiRelayMeasureStep: React.FC<AiRelayMeasureStepProps> = ({
   onChangeShelf,
   onSkipToCapture,
   onSavedAndContinue,
+  staleAdditionsCount = 0,
+  onMarkShelfFull,
   onSaveShelf,
   onResetShelf,
 }) => {
@@ -98,6 +103,8 @@ export const AiRelayMeasureStep: React.FC<AiRelayMeasureStepProps> = ({
           label: editFromCapture ? "חזור לצילום ←" : "דלג לצילום ←",
           onClick: onSkipToCapture,
         }}
+        staleAdditionsCount={staleAdditionsCount}
+        onMarkFull={onMarkShelfFull}
         onSaveShelf={onSaveShelf}
         onResetShelf={onResetShelf}
         onSaved={(info) =>
@@ -106,6 +113,7 @@ export const AiRelayMeasureStep: React.FC<AiRelayMeasureStepProps> = ({
             shelfNumber: info.shelfNumber,
             shelfType: info.shelfType,
             totalCm: info.totalCm,
+            measuredAt: info.measuredAt,
           })
         }
       />

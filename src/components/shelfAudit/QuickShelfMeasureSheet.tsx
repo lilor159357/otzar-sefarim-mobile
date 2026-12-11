@@ -1,18 +1,25 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Ruler, X } from "lucide-react";
-import type { CabinetDoc, LibraryMetaDoc, UnifiedShelfDoc } from "../../types.ts";
+import type { BookDoc, CabinetDoc, LibraryMetaDoc, UnifiedShelfDoc } from "../../types.ts";
 import { BACK_PRIORITY, useAndroidBackLayer } from "../../lib/androidBackButton.ts";
 import { useStrings } from "../../lib/stringsContext.tsx";
 import { buildCabinetShelfSyncId, type ShelfType } from "../../../shared/torah/shelfModel.ts";
+import { buildShelfLocationKey, computeStaleShelfStatuses } from "../../../shared/torah/measuredShelfStale.ts";
 import { ShelfMeasureFormCore } from "./ShelfMeasureFormCore.tsx";
 
 interface QuickShelfMeasureSheetProps {
   open: boolean;
   cabinets: CabinetDoc[];
   cabinetShelves: UnifiedShelfDoc[];
+  books: BookDoc[];
   meta: LibraryMetaDoc;
   connected: boolean;
   onClose: () => void;
+  onMarkShelfFull?: (params: {
+    cabinetSyncId: string;
+    cabinetCode?: string;
+    shelfNumber: number;
+  }) => Promise<UnifiedShelfDoc>;
   onSaveShelf: (params: {
     cabinetSyncId: string;
     cabinetCode?: string;
@@ -38,9 +45,11 @@ export const QuickShelfMeasureSheet: React.FC<QuickShelfMeasureSheetProps> = ({
   open,
   cabinets,
   cabinetShelves,
+  books,
   meta,
   connected,
   onClose,
+  onMarkShelfFull,
   onSaveShelf,
   onResetShelf,
 }) => {
@@ -80,6 +89,33 @@ export const QuickShelfMeasureSheet: React.FC<QuickShelfMeasureSheetProps> = ({
     }
     return map;
   }, [cabinetShelves]);
+
+  const staleStatuses = useMemo(
+    () =>
+      computeStaleShelfStatuses(
+        cabinetShelves.map((s) => ({
+          cabinetRef: s.cabinet_sync_id,
+          shelfNumber: s.shelf_number,
+          measuredAt: s.measured_at,
+          shelfType: s.shelf_type,
+          widthCm: s.width_cm,
+          standingCm: s.standing_cm,
+          lyingCm: s.lying_cm,
+        })),
+        books.map((b) => ({
+          cabinetRef: b.cabinet_sync_id,
+          shelfNumber: b.shelf_number,
+          location_updated_at: b.location_updated_at || b.updated_at || null,
+          deleted_at: b.deleted_at,
+        }))
+      ),
+    [cabinetShelves, books]
+  );
+
+  const activeStaleKey = selectedCabinet
+    ? buildShelfLocationKey(selectedCabinet.sync_id, shelfNumber)
+    : null;
+  const activeStaleAdditionsCount = (activeStaleKey ? staleStatuses.byKey.get(activeStaleKey)?.addedBooksCount : 0) ?? 0;
 
   if (!open) return null;
 
@@ -169,6 +205,9 @@ export const QuickShelfMeasureSheet: React.FC<QuickShelfMeasureSheetProps> = ({
                   ? shelvesMapByCabAndNum.get(buildCabinetShelfSyncId(selectedCabinet.sync_id, num))
                   : undefined;
                 const measured = Boolean(docForSlot?.measured_at);
+                const slotKey = selectedCabinet ? buildShelfLocationKey(selectedCabinet.sync_id, num) : null;
+                const slotStale = slotKey ? staleStatuses.byKey.get(slotKey) : undefined;
+                const needsRemeasure = Boolean(slotStale?.needsRemeasure);
                 const selected = shelfNumber === num;
                 return (
                   <button
@@ -181,15 +220,21 @@ export const QuickShelfMeasureSheet: React.FC<QuickShelfMeasureSheetProps> = ({
                     className={`min-h-[44px] rounded-xl border text-center tabular-nums transition-colors flex flex-col items-center justify-center ${
                       selected
                         ? "border-[var(--otzar-accent)] bg-[var(--otzar-accent)] text-white font-bold"
+                        : needsRemeasure
+                        ? "border-amber-400 bg-amber-50 text-amber-950 dark:border-amber-700 dark:bg-amber-950/35 dark:text-amber-200 font-semibold"
                         : measured
                         ? "border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200 font-semibold"
                         : "border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-[var(--otzar-text)]"
                     }`}
                   >
                     <span className="text-sm">{num}</span>
-                    {measured && !selected && (
+                    {needsRemeasure && !selected ? (
+                      <span className="text-[9px] font-bold leading-none mt-0.5 text-amber-700 dark:text-amber-300">
+                        +{slotStale?.addedBooksCount || 1} לבדיקה
+                      </span>
+                    ) : measured && !selected ? (
                       <span className="text-[9px] font-bold leading-none mt-0.5">מדוד</span>
-                    )}
+                    ) : null}
                   </button>
                 );
               })}
@@ -208,6 +253,17 @@ export const QuickShelfMeasureSheet: React.FC<QuickShelfMeasureSheetProps> = ({
           footerMode="sticky-sheet"
           externalFeedback={feedback}
           onClearExternalFeedback={() => setFeedback(null)}
+          staleAdditionsCount={activeStaleAdditionsCount}
+          onMarkFull={
+            onMarkShelfFull && selectedCabinet
+              ? () =>
+                  onMarkShelfFull({
+                    cabinetSyncId: selectedCabinet.sync_id,
+                    cabinetCode: selectedCabinet.code,
+                    shelfNumber,
+                  })
+              : undefined
+          }
           onSaveShelf={onSaveShelf}
           onResetShelf={onResetShelf}
           onSaved={({ cabinet, shelfNumber: savedShelf, totalCm }) => {

@@ -9,6 +9,9 @@ interface LockedShelfTopBarProps {
   shelfNumber: number;
   cabinetShelves: UnifiedShelfDoc[];
   unsentPhotoCount: number;
+  staleAdditionsCount?: number;
+  connected?: boolean;
+  onMarkShelfFull?: () => Promise<void>;
   onEditMeasure: () => void;
   onClearUnsentPhotos: () => void;
   onFinishOrChangeShelf: () => void;
@@ -20,12 +23,16 @@ export const LockedShelfTopBar: React.FC<LockedShelfTopBarProps> = ({
   shelfNumber,
   cabinetShelves,
   unsentPhotoCount,
+  staleAdditionsCount = 0,
+  connected = true,
+  onMarkShelfFull,
   onEditMeasure,
   onClearUnsentPhotos,
   onFinishOrChangeShelf,
   onNextShelf,
 }) => {
   const [pendingAction, setPendingAction] = useState<"change-shelf" | "next-shelf" | null>(null);
+  const [markingFull, setMarkingFull] = useState(false);
 
   const shelfLabel = formatRelayShelfLabel(shelfNumber, cabinet.shelves_count);
   const shelfDoc = React.useMemo(() => {
@@ -96,6 +103,45 @@ export const LockedShelfTopBar: React.FC<LockedShelfTopBarProps> = ({
             )}
           </button>
         </div>
+
+        {staleAdditionsCount > 0 && (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-950 dark:border-amber-800 dark:bg-amber-950/35 dark:text-amber-100 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 font-bold">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span>
+                {staleAdditionsCount === 1
+                  ? "נוסף ספר 1 מאז המדידה"
+                  : `נוספו ${staleAdditionsCount} ספרים מאז המדידה`}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {onMarkShelfFull && (
+                <button
+                  type="button"
+                  disabled={markingFull || !connected}
+                  onClick={async () => {
+                    setMarkingFull(true);
+                    try {
+                      await onMarkShelfFull();
+                    } finally {
+                      setMarkingFull(false);
+                    }
+                  }}
+                  className="min-h-[30px] rounded-lg bg-emerald-600 px-2.5 text-[11px] font-bold text-white disabled:opacity-50"
+                >
+                  {markingFull ? "שומר..." : "סמן כמלא (0 פנוי)"}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onEditMeasure}
+                className="min-h-[30px] rounded-lg border border-amber-400 bg-white/80 px-2 text-[11px] font-bold text-amber-900 dark:bg-amber-900/40 dark:text-amber-100"
+              >
+                מדוד מחדש
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Row 2: Focused Shelf Transitions */}
         <div className="grid grid-cols-2 gap-2">

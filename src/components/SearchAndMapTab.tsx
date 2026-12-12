@@ -478,21 +478,25 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
           className="sm:min-w-[155px]"
         />
 
-        {selectedCabinetId && (
-          <select
-            aria-label={t("search.filterShelfLabel")}
-            value={shelfFilter}
-            onChange={(e) => applyCascadingFilterChange("shelf", e.target.value)}
-            className="min-h-[44px] rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] px-2.5 text-xs font-semibold text-[var(--otzar-text)] outline-none tabular-nums"
-          >
-            <option value="all">{t("mobile.filterAllShelves")}</option>
-            {facets.shelfOptions.map((sh) => (
-              <option key={sh.value} value={sh.value}>
-                {t("mobile.filterShelfPrefix", { shelf: sh.value })} ({sh.count})
-              </option>
-            ))}
-          </select>
-        )}
+        <select
+          id="mobile-filter-shelf"
+          aria-label={t("search.filterShelfLabel")}
+          value={shelfFilter}
+          disabled={facets.shelfOptions.length === 0}
+          onChange={(e) => applyCascadingFilterChange("shelf", e.target.value)}
+          className="min-h-[44px] w-full rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] px-2.5 text-xs font-semibold text-[var(--otzar-text)] outline-none tabular-nums disabled:opacity-50"
+        >
+          <option value="all">
+            {selectedCabinet
+              ? t("search.filterAllShelves", { code: selectedCabinet.code })
+              : t("mobile.filterAllShelves")}
+          </option>
+          {facets.shelfOptions.map((sh) => (
+            <option key={sh.value} value={sh.value}>
+              {t("mobile.filterShelfPrefix", { shelf: sh.value })} ({sh.count})
+            </option>
+          ))}
+        </select>
 
         <select
           aria-label={t("search.filterSetTypeLabel")}
@@ -606,21 +610,40 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
         )}
 
         <div className={showMap ? "lg:col-span-7 space-y-2" : "space-y-2"}>
-          <div className="flex items-center justify-between px-1 text-xs text-[var(--otzar-text-muted)] tabular-nums">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-[var(--otzar-text-muted)] tabular-nums">
             <span>
               {selectedCabinet
-                ? `ארון ${selectedCabinet.code}${selectedCabinet.main_subject ? ` · ${selectedCabinet.main_subject}` : ""} · ${filteredResults.length} ספרים`
+                ? `ארון ${selectedCabinet.code}${selectedCabinet.main_subject ? ` · ${selectedCabinet.main_subject}` : ""}${shelfFilter !== "all" ? ` · ${t("mobile.filterShelfPrefix", { shelf: shelfFilter })}` : ""} · ${filteredResults.length} ספרים`
+                : shelfFilter !== "all"
+                ? `${t("mobile.filterShelfPrefix", { shelf: shelfFilter })} · נמצאו ${filteredResults.length.toLocaleString("he-IL")} ספרים`
                 : `נמצאו ${filteredResults.length.toLocaleString("he-IL")} ספרים`}
             </span>
-            {selectedCabinet && (
-              <button
-                type="button"
-                onClick={() => applyCascadingFilterChange("cabinet", "all")}
-                className="font-semibold text-[var(--otzar-accent)]"
-              >
-                הצג הכל
-              </button>
-            )}
+            <div className="flex items-center gap-2">
+              {showMap && selectedCabinet && (
+                <select
+                  aria-label={t("search.filterShelfLabel")}
+                  value={shelfFilter}
+                  onChange={(e) => applyCascadingFilterChange("shelf", e.target.value)}
+                  className="min-h-[34px] rounded-lg border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] px-2 text-xs font-semibold text-[var(--otzar-text)] outline-none tabular-nums"
+                >
+                  <option value="all">{t("mobile.filterAllShelves")}</option>
+                  {facets.shelfOptions.map((sh) => (
+                    <option key={sh.value} value={sh.value}>
+                      {t("mobile.filterShelfPrefix", { shelf: sh.value })} ({sh.count})
+                    </option>
+                  ))}
+                </select>
+              )}
+              {selectedCabinet && (
+                <button
+                  type="button"
+                  onClick={() => applyCascadingFilterChange("cabinet", "all")}
+                  className="font-semibold text-[var(--otzar-accent)]"
+                >
+                  הצג הכל
+                </button>
+              )}
+            </div>
           </div>
 
           {books.length === 0 ? (

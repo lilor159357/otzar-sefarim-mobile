@@ -123,7 +123,13 @@ export function parseRomanNumeral(raw: string): number {
   return total > 0 && total <= 100 ? total : 0;
 }
 
-const TORAH_CANONICAL_ENTRIES: Array<[string, number]> = [
+const TORAH_CANONICAL_ENTRIES: Array<[string, number, boolean?]> = [
+  // Combined multi-Seder volumes (exact match, checked BEFORE single Masechet like "טהרות")
+  ["זרעים מועד", 11000, true],
+  ["נשים נזיקין", 14500, true],
+  ["קדשים טהרות", 19000, true],
+  ["קודשים טהרות", 19000, true],
+
   // 63 Masechtot (Mishnah / Shas) - checked BEFORE generic Seder names
   // Seder Zeraim (10000 - 11999)
   ["ברכות", 10010],
@@ -259,6 +265,14 @@ const TORAH_CANONICAL_ENTRIES: Array<[string, number]> = [
   ["קנין", 40120],
   ["ספר משפטים", 40130],
   ["ספר שופטים", 40140],
+
+  // Bare Seder names (exact-match only so thematic titles like "הלכות מועד" or Rambam "ספר נשים" never collide)
+  ["זרעים", 10000, true],
+  ["מועד", 12000, true],
+  ["נשים", 14000, true],
+  ["נזיקין", 16000, true],
+  ["קדשים", 18000, true],
+  ["קודשים", 18000, true],
 
   // Chumashim & Parshiot (1000 - 1500)
   ["פרשת בראשית", 1001],
@@ -416,9 +430,11 @@ function normalizeCanonInput(raw: unknown): string {
 }
 
 const TORAH_CANONICAL_PATTERNS: Array<{ rank: number; re: RegExp }> = TORAH_CANONICAL_ENTRIES.map(
-  ([term, rank]) => ({
+  ([term, rank, exactOnly]) => ({
     rank,
-    re: new RegExp(`(?:^|\\s)${escapeRegExpCanon(term)}(?=$|\\s)`),
+    re: exactOnly
+      ? new RegExp(`^${escapeRegExpCanon(term)}$`)
+      : new RegExp(`(?:^|\\s)${escapeRegExpCanon(term)}(?=$|\\s)`),
   })
 );
 
@@ -574,42 +590,47 @@ export interface SetSortableBook {
   barcode?: string;
 }
 
+function normalizePositiveGlobalNumber(raw: unknown): number | null {
+  if (raw == null || raw === "") return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : null;
+}
+
 export function compareSetBooks(
   a: SetSortableBook,
   b: SetSortableBook,
   customRules?: VolumeNotationRule[]
 ): number {
+  // Strict Weak Ordering:
+  // Bucket 0: entries with explicit set_global_number > 0 ordered ascending by set_global_number.
+  // Bucket 1: entries without set_global_number ordered by canonical sub-series, non-empty sub-series, volume, title, barcode.
+  const ga = normalizePositiveGlobalNumber(a.set_global_number);
+  const gb = normalizePositiveGlobalNumber(b.set_global_number);
+
+  if (ga != null && gb == null) return -1;
+  if (ga == null && gb != null) return 1;
+  if (ga != null && gb != null && ga !== gb) return ga - gb;
+
   const sa = String(a.sub_series || "").trim();
   const sb = String(b.sub_series || "").trim();
   const ra = sa ? torahSubSeriesRank(sa) : 999999;
   const rb = sb ? torahSubSeriesRank(sb) : 999999;
-  const ga = a.set_global_number != null && Number.isFinite(Number(a.set_global_number)) ? Number(a.set_global_number) : null;
-  const gb = b.set_global_number != null && Number.isFinite(Number(b.set_global_number)) ? Number(b.set_global_number) : null;
+  if (ra !== rb) return ra - rb;
 
-  // Canonical Torah sub-series order takes precedence across distinct canonical sections
-  if (ra < 999999 && rb < 999999 && ra !== rb) {
-    return ra - rb;
-  }
-  if (ga != null && gb != null && ga !== gb && (sa === sb || ra === 999999 || rb === 999999)) {
-    return ga - gb;
-  }
   if (sa !== sb) {
-    if (ra !== rb) return ra - rb;
-    if (ga != null && gb == null) return -1;
-    if (ga == null && gb != null) return 1;
     if (!sa) return 1;
     if (!sb) return -1;
     const subVolCmp = torahNaturalVolumeRank(sa, customRules) - torahNaturalVolumeRank(sb, customRules);
     if (subVolCmp !== 0) return subVolCmp;
     return compareHebrewStrings(sa, sb);
   }
-  if (ga != null && gb == null) return -1;
-  if (ga == null && gb != null) return 1;
-  if (ga != null && gb != null && ga !== gb) return ga - gb;
+
   const volCmp = torahNaturalVolumeSort(a.volume, b.volume, customRules);
   if (volCmp !== 0) return volCmp;
+
   const titleCmp = compareHebrewStrings(String(a.title || ""), String(b.title || ""));
   if (titleCmp !== 0) return titleCmp;
+
   return compareHebrewStrings(String(a.barcode || ""), String(b.barcode || ""));
 }
 
@@ -622,10 +643,13 @@ export function compareSetBooksByVolume(
   b: SetSortableBook,
   customRules?: VolumeNotationRule[]
 ): number {
-  const ga = a.set_global_number != null && Number.isFinite(Number(a.set_global_number)) ? Number(a.set_global_number) : null;
-  const gb = b.set_global_number != null && Number.isFinite(Number(b.set_global_number)) ? Number(b.set_global_number) : null;
+  const ga = normalizePositiveGlobalNumber(a.set_global_number);
+  const gb = normalizePositiveGlobalNumber(b.set_global_number);
 
-  // 1. Explicit global volume index inside set (1, 2, 3...) when present on both
+  // Strict Weak Ordering:
+  // 1. Entries with explicit set_global_number > 0 come first, ordered by set_global_number
+  if (ga != null && gb == null) return -1;
+  if (ga == null && gb != null) return 1;
   if (ga != null && gb != null && ga !== gb) {
     return ga - gb;
   }
@@ -641,11 +665,7 @@ export function compareSetBooksByVolume(
     if (volTextCmp !== 0) return volTextCmp;
   }
 
-  // 3. Fallback when only one book has set_global_number
-  if (ga != null && gb == null) return -1;
-  if (ga == null && gb != null) return 1;
-
-  // 4. Fallback to canonical/sub-series, title, barcode
+  // 3. Tie-break deterministically via canonical/sub-series, title, barcode
   return compareSetBooks(a, b, customRules);
 }
 
@@ -1439,7 +1459,7 @@ export function shouldSuppressSingleVolumeLabel(
       hasExplicitNum &&
       (!isCanonicalSingleUnitSub ||
         isCompoundSub ||
-        (globalNum != null && setHasNumberedVolumes) ||
+        (globalNum != null && (setHasNumberedVolumes || (volNumIdx != null && globalNum !== volNumIdx))) ||
         setMeta.distinctSetVolIndicesCount >= 2)
     ) {
       return false;
@@ -1792,6 +1812,47 @@ export function formatDisplayFieldValue(book: DisplayFormatBookInput, key: Displ
   }
 }
 
+function formatSetGlobalNumberAutoLabel(gnRaw: unknown): string {
+  const n = gnRaw != null ? Number(gnRaw) : Number.NaN;
+  if (!Number.isFinite(n) || n <= 0) return "";
+  const gn = Math.round(n);
+  const heb =
+    gn <= 999
+      ? formatHebrewNumeralWithPunctuation(gn).replace(/'/g, "׳").replace(/"/g, "״")
+      : String(gn);
+  return `כרך ${heb} בסט`;
+}
+
+function isSetGlobalNumberRedundantInAutoDisplay(book: DisplayFormatBookInput): boolean {
+  const n = book.set_global_number != null ? Number(book.set_global_number) : Number.NaN;
+  if (!Number.isFinite(n) || n <= 0) return true;
+  const gn = Math.round(n);
+  const vol = String(book.volume || "").trim();
+  const sub = String(book.sub_series || "").trim();
+  const titleStr = String(book.title || "").trim();
+  const hebPlain = gn <= 999 ? numberToHebrewGematriya(gn) : String(gn);
+  const hebPunct = gn <= 999 ? formatHebrewNumeralWithPunctuation(gn) : String(gn);
+
+  if (vol) {
+    const volIdx = extractVolumeNumberIndex(vol, null);
+    if (volIdx != null && volIdx === gn) {
+      if (!sub || /^(?:כרך|ספר)\b/.test(vol) || !/^חלק\b/.test(vol)) {
+        return true;
+      }
+    }
+  }
+  if (
+    titleStr &&
+    (isVolumeAlreadyInTitle(titleStr, `כרך ${hebPunct}`) ||
+      isVolumeAlreadyInTitle(titleStr, `כרך ${hebPlain}`) ||
+      isVolumeAlreadyInTitle(titleStr, `כרך ${gn}`) ||
+      (!sub && (isVolumeAlreadyInTitle(titleStr, hebPunct) || isVolumeAlreadyInTitle(titleStr, String(gn)))))
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export interface FormattedBookDisplayParts {
   headerParts: string[];
   subtitleParts: string[];
@@ -1836,17 +1897,23 @@ export function formatBookDisplayParts(
     !isVolumeAlreadyInTitle(book.title, book.volume);
   const mode = options?.mode || "desktop";
 
+  const titleNorm = normalizeCanonInput(book.title);
+  const subTrim = String(book.sub_series || "").trim();
+  const subNorm = normalizeCanonInput(subTrim);
+  const showSub = Boolean(subTrim) && (!titleNorm || subNorm !== titleNorm);
+  const globalAutoLabel = !isSetGlobalNumberRedundantInAutoDisplay(book)
+    ? formatSetGlobalNumberAutoLabel(book.set_global_number)
+    : "";
+
   if (mode === "mobile_list") {
     const headerParts = showVol && book.volume ? [String(book.volume).trim()] : [];
     const subtitleParts: string[] = [];
     const sn = String(book.set_name || "").trim();
     const titleStr = String(book.title || "").trim();
     if (sn && sn !== titleStr) subtitleParts.push(`סט: ${sn}`);
-    if (book.sub_series && String(book.sub_series).trim()) subtitleParts.push(String(book.sub_series).trim());
+    if (showSub) subtitleParts.push(subTrim);
+    if (globalAutoLabel) subtitleParts.push(globalAutoLabel);
     if (book.coverage_range && String(book.coverage_range).trim()) subtitleParts.push(String(book.coverage_range).trim());
-    if (book.set_global_number != null && Number(book.set_global_number) > 0) {
-      subtitleParts.push(`כרך #${Number(book.set_global_number)}`);
-    }
     return {
       headerParts,
       subtitleParts,
@@ -1867,7 +1934,8 @@ export function formatBookDisplayParts(
 
   const subtitleParts: string[] = [];
   if (book.set_name && String(book.set_name).trim()) subtitleParts.push(`סט: ${String(book.set_name).trim()}`);
-  if (book.sub_series && String(book.sub_series).trim()) subtitleParts.push(String(book.sub_series).trim());
+  if (showSub) subtitleParts.push(subTrim);
+  if (globalAutoLabel) subtitleParts.push(globalAutoLabel);
   subtitleParts.push(joinCategoriesDisplay(resolveBookCategories(book), book.category) || "כללי");
   if (book.coverage_range && String(book.coverage_range).trim()) subtitleParts.push(String(book.coverage_range).trim());
   if (book.edition && String(book.edition).trim()) subtitleParts.push(`מהדורה: ${String(book.edition).trim()}`);

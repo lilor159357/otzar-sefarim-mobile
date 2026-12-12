@@ -389,6 +389,19 @@ const TORAH_CANONICAL_ENTRIES: Array<[string, number]> = [
   ["נספחים", 95030],
 ];
 
+export const HEBREW_COLLATOR = new Intl.Collator("he");
+export const HEBREW_NUMERIC_COLLATOR = new Intl.Collator("he", { numeric: true });
+
+export function compareHebrewStrings(a: string, b: string): number {
+  if (a === b) return 0;
+  return HEBREW_COLLATOR.compare(a, b);
+}
+
+export function compareHebrewNumericStrings(a: string, b: string): number {
+  if (a === b) return 0;
+  return HEBREW_NUMERIC_COLLATOR.compare(a, b);
+}
+
 function escapeRegExpCanon(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -402,22 +415,57 @@ function normalizeCanonInput(raw: unknown): string {
     .trim();
 }
 
+const TORAH_CANONICAL_PATTERNS: Array<{ rank: number; re: RegExp }> = TORAH_CANONICAL_ENTRIES.map(
+  ([term, rank]) => ({
+    rank,
+    re: new RegExp(`(?:^|\\s)${escapeRegExpCanon(term)}(?=$|\\s)`),
+  })
+);
+
+const MAX_TORAH_RANK_CACHE = 4096;
+const subSeriesRankCache = new Map<string, number>();
+const naturalVolumeRankCache = new Map<string, number>();
+const volumeIndexCache = new Map<string, number | null>();
+
+function setBoundedCache<V>(cache: Map<string, V>, key: string, value: V): V {
+  if (cache.size >= MAX_TORAH_RANK_CACHE) {
+    cache.clear();
+  }
+  cache.set(key, value);
+  return value;
+}
+
 export function torahSubSeriesRank(val: unknown): number {
-  const norm = normalizeCanonInput(val);
-  if (!norm) return 999999;
-  for (const [term, rank] of TORAH_CANONICAL_ENTRIES) {
-    const re = new RegExp(`(?:^|\\s)${escapeRegExpCanon(term)}(?=$|\\s)`);
-    if (re.test(norm)) {
-      return rank;
+  if (val == null) return 999999;
+  const rawStr = String(val);
+  if (!rawStr) return 999999;
+  const rawCached = subSeriesRankCache.get(rawStr);
+  if (rawCached !== undefined) return rawCached;
+  const norm = normalizeCanonInput(rawStr);
+  if (!norm) return setBoundedCache(subSeriesRankCache, rawStr, 999999);
+  for (let i = 0; i < TORAH_CANONICAL_PATTERNS.length; i++) {
+    const entry = TORAH_CANONICAL_PATTERNS[i];
+    if (entry.re.test(norm)) {
+      return setBoundedCache(subSeriesRankCache, rawStr, entry.rank);
     }
   }
-  return 999999;
+  return setBoundedCache(subSeriesRankCache, rawStr, 999999);
 }
 
 export function torahNaturalVolumeRank(val: unknown, customRules?: VolumeNotationRule[]): number {
   if (!val) return 999999;
   const s = String(val).trim();
   if (!s) return 999999;
+  const useCache = !customRules || customRules.length === 0;
+  if (useCache) {
+    const cached = naturalVolumeRankCache.get(s);
+    if (cached !== undefined) return cached;
+  }
+  const rank = computeTorahNaturalVolumeRank(s, customRules);
+  return useCache ? setBoundedCache(naturalVolumeRankCache, s, rank) : rank;
+}
+
+function computeTorahNaturalVolumeRank(s: string, customRules?: VolumeNotationRule[]): number {
 
   const stripped = s
     .replace(/^(חלק|כרך|ספר|מסכת|ח['"״׳]|כ['"״׳])\s*/i, "")
@@ -515,7 +563,7 @@ export function torahNaturalVolumeSort(
   const ra = torahNaturalVolumeRank(a, customRules);
   const rb = torahNaturalVolumeRank(b, customRules);
   if (ra !== rb) return ra - rb;
-  return String(a || "").localeCompare(String(b || ""), "he");
+  return compareHebrewStrings(String(a || ""), String(b || ""));
 }
 
 export interface SetSortableBook {
@@ -553,16 +601,16 @@ export function compareSetBooks(
     if (!sb) return -1;
     const subVolCmp = torahNaturalVolumeRank(sa, customRules) - torahNaturalVolumeRank(sb, customRules);
     if (subVolCmp !== 0) return subVolCmp;
-    return sa.localeCompare(sb, "he");
+    return compareHebrewStrings(sa, sb);
   }
   if (ga != null && gb == null) return -1;
   if (ga == null && gb != null) return 1;
   if (ga != null && gb != null && ga !== gb) return ga - gb;
   const volCmp = torahNaturalVolumeSort(a.volume, b.volume, customRules);
   if (volCmp !== 0) return volCmp;
-  const titleCmp = String(a.title || "").localeCompare(String(b.title || ""), "he");
+  const titleCmp = compareHebrewStrings(String(a.title || ""), String(b.title || ""));
   if (titleCmp !== 0) return titleCmp;
-  return String(a.barcode || "").localeCompare(String(b.barcode || ""), "he");
+  return compareHebrewStrings(String(a.barcode || ""), String(b.barcode || ""));
 }
 
 export interface CatalogSortableBook extends SetSortableBook {
@@ -589,7 +637,7 @@ export function compareSetBooksByVolume(
   const rb = torahNaturalVolumeRank(vb, customRules);
   if (ra !== rb) return ra - rb;
   if (va !== vb) {
-    const volTextCmp = va.localeCompare(vb, "he");
+    const volTextCmp = compareHebrewStrings(va, vb);
     if (volTextCmp !== 0) return volTextCmp;
   }
 
@@ -610,7 +658,7 @@ export function compareCatalogBooksByVolume(
   const sb = String(b.set_name || "").trim();
   const groupA = sa || String(a.title || "").trim();
   const groupB = sb || String(b.title || "").trim();
-  const grpCmp = groupA.localeCompare(groupB, "he");
+  const grpCmp = compareHebrewStrings(groupA, groupB);
   if (grpCmp !== 0) return grpCmp;
   return compareSetBooksByVolume(a, b, customRules);
 }
@@ -624,7 +672,7 @@ export function compareCatalogBooksByVolumeDesc(
   const sb = String(b.set_name || "").trim();
   const groupA = sa || String(a.title || "").trim();
   const groupB = sb || String(b.title || "").trim();
-  const grpCmp = groupA.localeCompare(groupB, "he");
+  const grpCmp = compareHebrewStrings(groupA, groupB);
   if (grpCmp !== 0) return grpCmp;
   return compareSetBooksByVolume(b, a, customRules);
 }
@@ -916,42 +964,52 @@ export function normalizeCoverageRange(
   return Array.from(new Set(formattedSegments)).join(" · ");
 }
 
+function parseVolumeNumberIndexFromText(s: string): number | null {
+  const cleaned = s
+    .replace(/^(כרך|חלק|ספר|כ['"״׳]|ח['"״׳])\s+/i, "")
+    .replace(/["'״׳]/g, "")
+    .trim();
+  // Avoid matching full tractate / Chumash names as volume numbers
+  const hasPrefix = /^(כרך|חלק|ספר|כ['"״׳]|ח['"״׳])\s+/i.test(s);
+  if (/^\d{1,3}$/.test(cleaned)) {
+    const n = Number.parseInt(cleaned, 10);
+    if (n > 0 && n <= 200) return n;
+  }
+  const roman = parseRomanNumeral(cleaned);
+  if (roman > 0 && roman <= 100) return roman;
+  // Only interpret Hebrew letters as a volume number if <= 3 letters AND (hasPrefix or single/2-letter gematria <= 60)
+  if (/^[א-ת]{1,3}$/.test(cleaned)) {
+    const g = hebrewGematriya(cleaned);
+    if (g > 0 && (hasPrefix || g <= 60) && torahSubSeriesRank(cleaned) === 999999) {
+      return g;
+    }
+  }
+  // Check explicit trailing volume number after dash e.g. "בראשית / חלק א'" or "מסכת שבת - כרך ג'"
+  const tail = s.match(/(?:כרך|חלק|ספר)\s+([א-ת]{1,3}['"״׳]?|\d{1,3})\s*$/);
+  if (tail) {
+    const tok = tail[1].replace(/["'״׳]/g, "");
+    if (/^\d+$/.test(tok)) {
+      const n = Number.parseInt(tok, 10);
+      if (n > 0 && n <= 200) return n;
+    }
+    const g = hebrewGematriya(tok);
+    if (g > 0 && g <= 100) return g;
+  }
+  return null;
+}
+
 export function extractVolumeNumberIndex(
   volume: string | undefined | null,
   setGlobalNumber?: number | null
 ): number | null {
   const s = String(volume || "").trim();
   if (s) {
-    const cleaned = s
-      .replace(/^(כרך|חלק|ספר|כ['"״׳]|ח['"״׳])\s+/i, "")
-      .replace(/["'״׳]/g, "")
-      .trim();
-    // Avoid matching full tractate / Chumash names as volume numbers
-    const hasPrefix = /^(כרך|חלק|ספר|כ['"״׳]|ח['"״׳])\s+/i.test(s);
-    if (/^\d{1,3}$/.test(cleaned)) {
-      const n = Number.parseInt(cleaned, 10);
-      if (n > 0 && n <= 200) return n;
+    let parsedIdx = volumeIndexCache.get(s);
+    if (parsedIdx === undefined) {
+      parsedIdx = parseVolumeNumberIndexFromText(s);
+      setBoundedCache(volumeIndexCache, s, parsedIdx);
     }
-    const roman = parseRomanNumeral(cleaned);
-    if (roman > 0 && roman <= 100) return roman;
-    // Only interpret Hebrew letters as a volume number if <= 3 letters AND (hasPrefix or single/2-letter gematria <= 60)
-    if (/^[א-ת]{1,3}$/.test(cleaned)) {
-      const g = hebrewGematriya(cleaned);
-      if (g > 0 && (hasPrefix || g <= 60) && torahSubSeriesRank(cleaned) === 999999) {
-        return g;
-      }
-    }
-    // Check explicit trailing volume number after dash e.g. "בראשית / חלק א'" or "מסכת שבת - כרך ג'"
-    const tail = s.match(/(?:כרך|חלק|ספר)\s+([א-ת]{1,3}['"״׳]?|\d{1,3})\s*$/);
-    if (tail) {
-      const tok = tail[1].replace(/["'״׳]/g, "");
-      if (/^\d+$/.test(tok)) {
-        const n = Number.parseInt(tok, 10);
-        if (n > 0 && n <= 200) return n;
-      }
-      const g = hebrewGematriya(tok);
-      if (g > 0 && g <= 100) return g;
-    }
+    if (parsedIdx != null) return parsedIdx;
   }
   if (setGlobalNumber != null && Number.isFinite(Number(setGlobalNumber)) && Number(setGlobalNumber) > 0 && Number(setGlobalNumber) <= 200) {
     return Math.round(Number(setGlobalNumber));
@@ -1200,6 +1258,8 @@ function hasExplicitVolumeNumberSuffix(vol: string): boolean {
   return false;
 }
 
+const sepEndReCache = new Map<string, RegExp | null>();
+
 export function isVolumeAlreadyInTitle(title: string | undefined | null, volume: string | undefined | null): boolean {
   const rawTitle = String(title || "").trim().replace(/["״]/g, '"').replace(/['׳]/g, "'");
   const rawVol = String(volume || "").trim().replace(/["״]/g, '"').replace(/['׳]/g, "'");
@@ -1208,17 +1268,104 @@ export function isVolumeAlreadyInTitle(title: string | undefined | null, volume:
   const normVol = normalizeCanonInput(rawVol);
   if (!normTitle || !normVol) return false;
   if (normTitle === normVol) return true;
-  const escRaw = escapeRegExpCanon(rawVol);
-  let sepEndRe: RegExp;
-  try {
-    sepEndRe = new RegExp("(?:[\\-–—·/(]|^)\\s*" + escRaw + "\\)?\\s*$");
-  } catch {
+  let sepEndRe = sepEndReCache.get(rawVol);
+  if (sepEndRe === undefined) {
+    try {
+      sepEndRe = new RegExp("(?:[\\-–—·/(]|^)\\s*" + escapeRegExpCanon(rawVol) + "\\)?\\s*$");
+    } catch {
+      sepEndRe = null;
+    }
+    if (sepEndReCache.size >= 2048) sepEndReCache.clear();
+    sepEndReCache.set(rawVol, sepEndRe);
+  }
+  if (!sepEndRe) {
     return normTitle.endsWith(" " + normVol) || rawTitle.endsWith(rawVol);
   }
   if (normVol.length <= 2) {
     return sepEndRe.test(rawTitle);
   }
   return normTitle.endsWith(" " + normVol) || sepEndRe.test(rawTitle);
+}
+
+interface SameSetMetaBook {
+  sub_series?: string;
+  volume?: string;
+  coverage_range?: string;
+  title?: string;
+  set_global_number?: number | null;
+}
+
+interface PrecomputedSetSubSeriesStats {
+  count: number;
+  distinctVolsSize: number;
+  anyCov: boolean;
+}
+
+interface PrecomputedSetDisplayMeta {
+  setHasNumberedVolumes: boolean;
+  allSubsCount: number;
+  bySubSeries: Map<string, PrecomputedSetSubSeriesStats>;
+}
+
+const setDisplayMetaCache = new WeakMap<
+  readonly SameSetMetaBook[],
+  { length: number; meta: PrecomputedSetDisplayMeta }
+>();
+
+const EMPTY_SET_DISPLAY_META: PrecomputedSetDisplayMeta = {
+  setHasNumberedVolumes: false,
+  allSubsCount: 0,
+  bySubSeries: new Map(),
+};
+
+function getPrecomputedSetDisplayMeta(setBooks: readonly SameSetMetaBook[]): PrecomputedSetDisplayMeta {
+  if (setBooks.length === 0) return EMPTY_SET_DISPLAY_META;
+  const cached = setDisplayMetaCache.get(setBooks);
+  if (cached && cached.length === setBooks.length) {
+    return cached.meta;
+  }
+  let numberedCount = 0;
+  let allSubsCount = 0;
+  const subBuckets = new Map<string, { count: number; distinctVols: Set<string>; anyCov: boolean }>();
+
+  for (let i = 0; i < setBooks.length; i++) {
+    const b = setBooks[i];
+    if (b.set_global_number != null && Number.isFinite(Number(b.set_global_number)) && Number(b.set_global_number) > 0) {
+      numberedCount++;
+    }
+    const bSub = String(b.sub_series || "").trim();
+    if (bSub) {
+      allSubsCount++;
+      let bucket = subBuckets.get(bSub);
+      if (!bucket) {
+        bucket = { count: 0, distinctVols: new Set<string>(), anyCov: false };
+        subBuckets.set(bSub, bucket);
+      }
+      bucket.count++;
+      const bVol = String(b.volume || "").trim();
+      if (bVol) bucket.distinctVols.add(bVol);
+      if (!bucket.anyCov && String(b.coverage_range || "").trim()) {
+        bucket.anyCov = true;
+      }
+    }
+  }
+
+  const bySubSeries = new Map<string, PrecomputedSetSubSeriesStats>();
+  for (const [k, bucket] of subBuckets.entries()) {
+    bySubSeries.set(k, {
+      count: bucket.count,
+      distinctVolsSize: bucket.distinctVols.size,
+      anyCov: bucket.anyCov,
+    });
+  }
+
+  const meta: PrecomputedSetDisplayMeta = {
+    setHasNumberedVolumes: numberedCount >= 2,
+    allSubsCount,
+    bySubSeries,
+  };
+  setDisplayMetaCache.set(setBooks, { length: setBooks.length, meta });
+  return meta;
 }
 
 export function shouldSuppressSingleVolumeLabel(
@@ -1269,18 +1416,16 @@ export function shouldSuppressSingleVolumeLabel(
     book.set_global_number != null && Number.isFinite(Number(book.set_global_number)) && Number(book.set_global_number) > 0
       ? Number(book.set_global_number)
       : null;
-  const setHasNumberedVolumes =
-    setBooks.filter((b) => b.set_global_number != null && Number(b.set_global_number) > 0).length >= 2;
+  const setMeta = getPrecomputedSetDisplayMeta(setBooks);
+  const setHasNumberedVolumes = setMeta.setHasNumberedVolumes;
 
   if (sub) {
     if (hasExplicitNum && (sub.includes(",") || (globalNum != null && setHasNumberedVolumes))) {
       return false;
     }
-    const siblings = setBooks.filter((b) => String(b.sub_series || "").trim() === sub);
-    if (siblings.length <= 1) return true;
-    const distinctVols = new Set(siblings.map((b) => String(b.volume || "").trim()).filter(Boolean));
-    const anyCov = siblings.some((b) => Boolean(String(b.coverage_range || "").trim()));
-    if (distinctVols.size <= 1 && !anyCov) return true;
+    const subStats = setMeta.bySubSeries.get(sub);
+    if (!subStats || subStats.count <= 1) return true;
+    if (subStats.distinctVolsSize <= 1 && !subStats.anyCov) return true;
     return false;
   }
 
@@ -1295,8 +1440,7 @@ export function shouldSuppressSingleVolumeLabel(
     if (hasExplicitNum && globalNum != null && setHasNumberedVolumes) {
       return false;
     }
-    const allSubs = setBooks.map((b) => String(b.sub_series || "").trim()).filter(Boolean);
-    if (allSubs.length >= 2) {
+    if (setMeta.allSubsCount >= 2) {
       return true;
     }
   }

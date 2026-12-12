@@ -1,5 +1,6 @@
 import type { BookDoc, VolumeNotationRule } from "../types.ts";
 import {
+  compareHebrewStrings,
   hebrewGematriya,
   torahNaturalVolumeRank,
   torahNaturalVolumeSort,
@@ -349,7 +350,7 @@ export function searchMobileBooks(books: BookDoc[], rawQuery: string): ScoredMob
     }
   }
 
-  results.sort((a, b) => b.score - a.score || a.book.title.localeCompare(b.book.title, "he"));
+  results.sort((a, b) => b.score - a.score || compareHebrewStrings(a.book.title, b.book.title));
   return results;
 }
 
@@ -362,7 +363,7 @@ export function compareCatalogBooks(
   const sb = String(b.set_name || "").trim();
   const groupA = sa || String(a.title || "").trim();
   const groupB = sb || String(b.title || "").trim();
-  const grpCmp = groupA.localeCompare(groupB, "he");
+  const grpCmp = compareHebrewStrings(groupA, groupB);
   if (grpCmp !== 0) return grpCmp;
   return compareSetBooks(a, b, customRules);
 }

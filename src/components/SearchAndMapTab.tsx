@@ -34,6 +34,7 @@ import {
   type FacetCabinetDef,
   type FacetDimension,
 } from "../../shared/torah/cascadingFilters.ts";
+import { compareHebrewStrings } from "../../shared/torah/volumeAndCoverage.ts";
 
 interface SearchAndMapTabProps {
   books: BookDoc[];
@@ -317,19 +318,22 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
         case "torah_order":
           return compareCatalogBooks(ba, bb);
         case "title_asc":
-          return (ba.title || "").localeCompare(bb.title || "", "he");
+          return compareHebrewStrings(ba.title || "", bb.title || "");
         case "title_desc":
-          return (bb.title || "").localeCompare(ba.title || "", "he");
+          return compareHebrewStrings(bb.title || "", ba.title || "");
         case "author_asc":
-          return joinAuthorsDisplay(resolveBookAuthors(ba), ba.author).localeCompare(joinAuthorsDisplay(resolveBookAuthors(bb), bb.author), "he");
+          return compareHebrewStrings(
+            joinAuthorsDisplay(resolveBookAuthors(ba), ba.author),
+            joinAuthorsDisplay(resolveBookAuthors(bb), bb.author)
+          );
         case "publisher_asc":
-          return (ba.publisher || "").localeCompare(bb.publisher || "", "he");
+          return compareHebrewStrings(ba.publisher || "", bb.publisher || "");
         case "year_desc":
-          return (bb.pub_year || "").localeCompare(ba.pub_year || "", "he");
+          return compareHebrewStrings(bb.pub_year || "", ba.pub_year || "");
         case "location_asc": {
           const cabA = ba.cabinet_code || "תתת";
           const cabB = bb.cabinet_code || "תתת";
-          if (cabA !== cabB) return cabA.localeCompare(cabB, "he");
+          if (cabA !== cabB) return compareHebrewStrings(cabA, cabB);
           return (ba.shelf_number || 0) - (bb.shelf_number || 0);
         }
         default:

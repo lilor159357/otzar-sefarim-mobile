@@ -167,7 +167,7 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
         key: c.sync_id,
         code: c.code,
         mainSubject: c.main_subject,
-        shelvesCount: c.shelves_count || 6,
+        shelvesCount: c.shelves_count || 5,
       })),
     [cabinets]
   );

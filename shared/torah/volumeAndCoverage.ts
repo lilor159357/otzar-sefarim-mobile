@@ -1303,6 +1303,7 @@ interface PrecomputedSetSubSeriesStats {
 
 interface PrecomputedSetDisplayMeta {
   setHasNumberedVolumes: boolean;
+  distinctSetVolIndicesCount: number;
   allSubsCount: number;
   bySubSeries: Map<string, PrecomputedSetSubSeriesStats>;
 }
@@ -1314,6 +1315,7 @@ const setDisplayMetaCache = new WeakMap<
 
 const EMPTY_SET_DISPLAY_META: PrecomputedSetDisplayMeta = {
   setHasNumberedVolumes: false,
+  distinctSetVolIndicesCount: 0,
   allSubsCount: 0,
   bySubSeries: new Map(),
 };
@@ -1325,6 +1327,7 @@ function getPrecomputedSetDisplayMeta(setBooks: readonly SameSetMetaBook[]): Pre
     return cached.meta;
   }
   let numberedCount = 0;
+  const distinctSetVolIndices = new Set<number>();
   let allSubsCount = 0;
   const subBuckets = new Map<string, { count: number; distinctVols: Set<string>; anyCov: boolean }>();
 
@@ -1332,6 +1335,10 @@ function getPrecomputedSetDisplayMeta(setBooks: readonly SameSetMetaBook[]): Pre
     const b = setBooks[i];
     if (b.set_global_number != null && Number.isFinite(Number(b.set_global_number)) && Number(b.set_global_number) > 0) {
       numberedCount++;
+    }
+    const idx = extractVolumeNumberIndex(b.volume, null);
+    if (idx != null && idx > 0) {
+      distinctSetVolIndices.add(idx);
     }
     const bSub = String(b.sub_series || "").trim();
     if (bSub) {
@@ -1361,6 +1368,7 @@ function getPrecomputedSetDisplayMeta(setBooks: readonly SameSetMetaBook[]): Pre
 
   const meta: PrecomputedSetDisplayMeta = {
     setHasNumberedVolumes: numberedCount >= 2,
+    distinctSetVolIndicesCount: distinctSetVolIndices.size,
     allSubsCount,
     bySubSeries,
   };
@@ -1412,6 +1420,11 @@ export function shouldSuppressSingleVolumeLabel(
 
   const setBooks = Array.isArray(sameSetBooks) ? sameSetBooks : [];
   const hasExplicitNum = hasExplicitVolumeNumberSuffix(vol) || isSymbolicVolumeMarker(vol);
+  const volNumIdx = extractVolumeNumberIndex(vol, null);
+  if (hasExplicitNum && volNumIdx != null && volNumIdx > 1) {
+    return false;
+  }
+
   const globalNum =
     book.set_global_number != null && Number.isFinite(Number(book.set_global_number)) && Number(book.set_global_number) > 0
       ? Number(book.set_global_number)
@@ -1420,7 +1433,15 @@ export function shouldSuppressSingleVolumeLabel(
   const setHasNumberedVolumes = setMeta.setHasNumberedVolumes;
 
   if (sub) {
-    if (hasExplicitNum && (sub.includes(",") || (globalNum != null && setHasNumberedVolumes))) {
+    const isCompoundSub = /[,/\-–—]/.test(sub);
+    const isCanonicalSingleUnitSub = torahSubSeriesRank(sub) < 999999;
+    if (
+      hasExplicitNum &&
+      (!isCanonicalSingleUnitSub ||
+        isCompoundSub ||
+        (globalNum != null && setHasNumberedVolumes) ||
+        setMeta.distinctSetVolIndicesCount >= 2)
+    ) {
       return false;
     }
     const subStats = setMeta.bySubSeries.get(sub);
@@ -1429,7 +1450,7 @@ export function shouldSuppressSingleVolumeLabel(
     return false;
   }
 
-  if (/^[א-ת]/.test(vol.trimStart())) {
+  if (/^[א-ת]/.test(vol.trimStart()) && !hasExplicitNum) {
     const volWithoutPrefix = vol.replace(/^(?:כרך|חלק|ספר|מסכת|חומש)\s+/g, "").trim();
     if (torahSubSeriesRank(volWithoutPrefix) < 999999 || torahSubSeriesRank(vol) < 999999) {
       return true;
@@ -1437,10 +1458,10 @@ export function shouldSuppressSingleVolumeLabel(
   }
 
   if (setBooks.length > 0) {
-    if (hasExplicitNum && globalNum != null && setHasNumberedVolumes) {
+    if (hasExplicitNum && ((globalNum != null && setHasNumberedVolumes) || setMeta.distinctSetVolIndicesCount >= 2)) {
       return false;
     }
-    if (setMeta.allSubsCount >= 2) {
+    if (setMeta.allSubsCount >= 2 && !hasExplicitNum) {
       return true;
     }
   }
@@ -1908,6 +1929,67 @@ export function normalizeAuthorFilterKey(name: string): string {
   return out.replace(/\s+/g, " ").trim();
 }
 
+export interface AuthorParenthesesInfo {
+  baseRaw: string;
+  baseKey: string;
+  baseAltKey: string;
+  parensRaw: string[];
+  parenKeys: string[];
+  parenAltKeys: string[];
+  parenSignature: string;
+  hasParentheses: boolean;
+}
+
+function stripLeadingHeForAuthorAlias(key: string): string {
+  const clean = String(key || "").trim();
+  if (clean.startsWith("ה") && clean.length >= 4 && !clean.includes(" ")) {
+    return clean.slice(1);
+  }
+  if (clean.startsWith("ה") && clean.length >= 5) {
+    return clean.slice(1);
+  }
+  return clean;
+}
+
+function normalizeAuthorCompareSegment(raw: string): string {
+  const cleanedRaw = String(raw || "")
+    .replace(/[()\[\]{}.,:;!?]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleanedRaw) return "";
+  return normalizeAuthorFilterKey(cleanedRaw)
+    .replace(/[()\[\]{}.,:;!?]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function decomposeAuthorParentheses(raw: string): AuthorParenthesesInfo {
+  const input = String(raw || "").replace(/\s+/g, " ").trim();
+  const parensRaw: string[] = [];
+  const re = /\(([^()]+)\)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(input)) !== null) {
+    const inner = String(m[1] || "").replace(/\s+/g, " ").trim();
+    if (inner) parensRaw.push(inner);
+  }
+  const baseRaw = input.replace(/\([^()]*\)/g, " ").replace(/\s+/g, " ").trim();
+  const baseKey = normalizeAuthorCompareSegment(baseRaw);
+  const baseAltKey = stripLeadingHeForAuthorAlias(baseKey);
+  const parenKeys = parensRaw.map((p) => normalizeAuthorCompareSegment(p)).filter(Boolean);
+  const parenAltKeys = parenKeys.map((p) => stripLeadingHeForAuthorAlias(p)).filter(Boolean);
+  const parenSignature = parenAltKeys.join("|");
+  return {
+    baseRaw,
+    baseKey,
+    baseAltKey,
+    parensRaw,
+    parenKeys,
+    parenAltKeys,
+    parenSignature,
+    hasParentheses: parenKeys.length > 0,
+  };
+}
+
 export function normalizeAuthorsList(rawAuthors: unknown[]): string[] {
   if (!Array.isArray(rawAuthors)) return [];
   const out: string[] = [];
@@ -2273,6 +2355,7 @@ export function pickPreferredUnifiedAuthorLabel(
   const entries = Array.isArray(variants) ? variants : Array.from(variants.entries());
   let bestLabel = "";
   let bestTier = -1;
+  let bestHasParens = -1;
   let bestCount = -1;
   for (const [rawLabel, cnt] of entries) {
     const label = String(rawLabel || "").trim();
@@ -2280,16 +2363,19 @@ export function pickPreferredUnifiedAuthorLabel(
     const cleanOfSuffix = !hasAuthorHonorificSuffix(label);
     const hasBasicHonorific = BASIC_HONORIFIC_PREFIX_RE.test(label);
     const hasOtherHonorific = !hasBasicHonorific && HONORIFIC_PREFIX_RE.test(label);
+    const hasParens = decomposeAuthorParentheses(label).hasParentheses ? 1 : 0;
     let tier = 0;
     if (cleanOfSuffix && hasBasicHonorific) tier = 3;
     else if (cleanOfSuffix && hasOtherHonorific) tier = 2;
     else if (cleanOfSuffix) tier = 1;
     if (
       tier > bestTier ||
-      (tier === bestTier && cnt > bestCount) ||
-      (tier === bestTier && cnt === bestCount && bestLabel && label.length < bestLabel.length)
+      (tier === bestTier && hasParens > bestHasParens) ||
+      (tier === bestTier && hasParens === bestHasParens && cnt > bestCount) ||
+      (tier === bestTier && hasParens === bestHasParens && cnt === bestCount && bestLabel && label.length < bestLabel.length)
     ) {
       bestTier = tier;
+      bestHasParens = hasParens;
       bestCount = cnt;
       bestLabel = label;
     }

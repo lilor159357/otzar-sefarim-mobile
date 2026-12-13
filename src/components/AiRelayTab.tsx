@@ -13,6 +13,7 @@ import {
   Layers,
   RotateCcw,
   RotateCw,
+  Crop,
   Search,
   X,
 } from "lucide-react";
@@ -39,6 +40,7 @@ import { AiRelayShelfSelectStep } from "./relay/AiRelayShelfSelectStep.tsx";
 import { AiRelayMeasureStep } from "./relay/AiRelayMeasureStep.tsx";
 import { LockedShelfTopBar } from "./relay/LockedShelfTopBar.tsx";
 import { CopiesCountSelector } from "./relay/CopiesCountSelector.tsx";
+import { ImageCropModal } from "./relay/ImageCropModal.tsx";
 
 interface AiRelayTabProps {
   cabinets: CabinetDoc[];
@@ -157,6 +159,7 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
   const [existingFilter, setExistingFilter] = useState("");
   const [sending, setSending] = useState(false);
   const [processingPhoto, setProcessingPhoto] = useState(false);
+  const [cropTarget, setCropTarget] = useState<{ slot: "standard" | "shelf-title" | "shelf-spine"; index: number; src: string } | null>(null);
   const [copiesCount, setCopiesCount] = useState<number>(1);
   const history = useRelayHistory();
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
@@ -367,6 +370,62 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
     });
   }, [matchedExistingSet, selectedCabinet?.sync_id, shelfNumber]);
 
+  const openCropForSlot = async (
+    slot: "standard" | "shelf-title" | "shelf-spine",
+    index: number
+  ) => {
+    const list = slot === "shelf-title" ? shelfTitlePhotos : slot === "shelf-spine" ? shelfSpinePhotos : photos;
+    const item = list[index];
+    if (!item) return;
+    const rot = (item.rotation || 0) % 360;
+    if (rot !== 0) {
+      setProcessingPhoto(true);
+      try {
+        const baked = await compressImageDataUrl(
+          item.previewUrl,
+          1200000,
+          rot,
+          slot === "shelf-spine" ? { highResHorizontal: true } : undefined
+        );
+        setCropTarget({ slot, index, src: baked.previewUrl });
+      } catch {
+        setCropTarget({ slot, index, src: item.previewUrl });
+      } finally {
+        setProcessingPhoto(false);
+      }
+    } else {
+      setCropTarget({ slot, index, src: item.previewUrl });
+    }
+  };
+
+  const handleConfirmCrop = async (croppedDataUrl: string) => {
+    if (!cropTarget) return;
+    const { slot, index } = cropTarget;
+    setProcessingPhoto(true);
+    try {
+      const maxBudget = getSlotBudget(slot);
+      const compressed = await compressImageDataUrl(
+        croppedDataUrl,
+        maxBudget,
+        0,
+        slot === "shelf-spine" ? { highResHorizontal: true } : undefined
+      );
+      const normalized: CompressedCapture = { ...compressed, rotation: 0 };
+      if (slot === "shelf-title") {
+        setShelfTitlePhotos((prev) => prev.map((item, i) => (i === index ? normalized : item)));
+      } else if (slot === "shelf-spine") {
+        setShelfSpinePhotos((prev) => prev.map((item, i) => (i === index ? normalized : item)));
+      } else {
+        setPhotos((prev) => prev.map((item, i) => (i === index ? normalized : item)));
+      }
+      setCropTarget(null);
+    } catch (err) {
+      setFeedback({ type: "err", text: err instanceof Error ? err.message : "שגיאה בחיתוך התמונה" });
+    } finally {
+      setProcessingPhoto(false);
+    }
+  };
+
   const handleSelectExistingSet = (opt: ExistingSetOption) => {
     setPresetSetName(opt.setName);
     if (captureMode === "standard") {
@@ -377,12 +436,20 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
     setExistingFilter("");
   };
 
+  const getSlotBudget = (slot: "standard" | "shelf-title" | "shelf-spine") =>
+    slot === "shelf-spine" ? 340000 : slot === "shelf-title" ? 280000 : 380000;
+
   const appendCompressedDataUrl = async (
     dataUrl: string,
     slot: "standard" | "shelf-title" | "shelf-spine" = activeCaptureSlotRef.current
   ) => {
-    const maxBudget = slot === "shelf-spine" ? 200000 : slot === "shelf-title" ? 280000 : 380000;
-    const compressed = await compressImageDataUrl(dataUrl, maxBudget);
+    const maxBudget = getSlotBudget(slot);
+    const compressed = await compressImageDataUrl(
+      dataUrl,
+      maxBudget,
+      0,
+      slot === "shelf-spine" ? { highResHorizontal: true } : undefined
+    );
     if (slot === "shelf-title") {
       setShelfTitlePhotos((prev) => [...prev, compressed].slice(0, 3));
     } else if (slot === "shelf-spine") {
@@ -1175,6 +1242,15 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
                       </button>
                       <button
                         type="button"
+                        onClick={() => void openCropForSlot("shelf-title", idx)}
+                        aria-label="חתוך תמונה"
+                        title="חתוך תמונה"
+                        className="absolute right-8 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-amber-500 text-slate-950"
+                      >
+                        <Crop className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => setShelfTitlePhotos((prev) => prev.filter((_, i) => i !== idx))}
                         aria-label="הסר תמונת שער"
                         className="absolute left-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-rose-600 text-white"
@@ -1240,6 +1316,15 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
                       </button>
                       <button
                         type="button"
+                        onClick={() => void openCropForSlot("shelf-spine", idx)}
+                        aria-label="חתוך שדרות"
+                        title="חתוך שדרות"
+                        className="absolute right-8 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-amber-500 text-slate-950"
+                      >
+                        <Crop className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => setShelfSpinePhotos((prev) => prev.filter((_, i) => i !== idx))}
                         aria-label="הסר תמונת שדרות"
                         className="absolute left-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-rose-600 text-white"
@@ -1250,6 +1335,9 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
                   ))}
                 </div>
               )}
+              <p className="text-[11px] text-[var(--otzar-text-muted)]">
+                טיפ: אם בצילום מופיעים ספרים מסטים סמוכים, לחץ על סמל החיתוך הכתום שעל התמונה כדי להשאיר רק את הסט הרצוי.
+              </p>
             </div>
           </section>
         ) : (
@@ -1341,6 +1429,15 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
                         className="flex h-9 w-9 items-center justify-center text-[var(--otzar-text)]"
                       >
                         <RotateCw className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void openCropForSlot("standard", idx)}
+                        aria-label="חתוך תמונה"
+                        title="חתוך תמונה"
+                        className="flex h-9 w-9 items-center justify-center text-amber-600 dark:text-amber-400"
+                      >
+                        <Crop className="h-4 w-4" />
                       </button>
                       {idx > 0 && (
                         <button
@@ -1455,6 +1552,18 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
           )}
         </section>
       </div>
+
+      <ImageCropModal
+        open={Boolean(cropTarget)}
+        imageSrc={cropTarget?.src || ""}
+        title={cropTarget?.slot === "shelf-spine" ? "חיתוך צילום שדרות" : "חיתוך תמונה"}
+        subtitle="גרור את הפינות כדי להשאיר רק את הספרים הרצויים לפני השליחה"
+        busy={processingPhoto}
+        onClose={() => setCropTarget(null)}
+        onConfirm={async (res) => {
+          await handleConfirmCrop(res.dataUrl);
+        }}
+      />
     </div>
   );
 };

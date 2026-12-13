@@ -6,6 +6,7 @@ import {
   searchMobileBooks,
   groupMobileSetBySubSeries,
   formatBookDisplayParts,
+  formatHebrewGlobalNumber,
   compareCatalogBooks,
   compareCatalogBooksByVolume,
   compareCatalogBooksByVolumeDesc,
@@ -684,7 +685,7 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
                       book.sub_series ? `תת-סדרה: ${book.sub_series}` : "",
                       book.volume ? `חלק ${book.volume}` : "",
                       book.coverage_range ? `כיסוי: ${book.coverage_range}` : "",
-                      book.set_global_number != null ? `כרך #${book.set_global_number}` : "",
+                      book.set_global_number != null && Number(book.set_global_number) > 0 ? `כרך ${formatHebrewGlobalNumber(book.set_global_number)}` : "",
                       authorLabel,
                       locParts.join(" · "),
                       book.barcode ? `#${book.barcode}` : "",
@@ -821,9 +822,9 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
                             כיסוי סימנים / דפים: {selectedBook.coverage_range}
                           </p>
                         )}
-                        {selectedBook.set_global_number != null && (
+                        {selectedBook.set_global_number != null && Number(selectedBook.set_global_number) > 0 && (
                           <p className="mt-0.5 text-xs text-[var(--otzar-text-muted)]">
-                            מספר כרך כללי: #{selectedBook.set_global_number}
+                            מספר כרך כללי: {formatHebrewGlobalNumber(selectedBook.set_global_number)}
                           </p>
                         )}
                         <p className="mt-0.5 text-sm text-[var(--otzar-text-muted)]">

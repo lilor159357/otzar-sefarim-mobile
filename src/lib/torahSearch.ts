@@ -12,6 +12,8 @@ import {
   extractQueryCoverageTargets,
   matchCoverageRange,
   parseHebrewOrArabicNumber,
+  formatHebrewGlobalNumber,
+  parseGlobalNumberInput,
   formatBookDisplayParts,
   sanitizeBookDisplayLayoutConfig,
   cleanRabbinicTitles,
@@ -39,6 +41,8 @@ import {
 } from "../../shared/torah/volumeAndCoverage.ts";
 
 export {
+  formatHebrewGlobalNumber,
+  parseGlobalNumberInput,
   formatBookDisplayParts,
   sanitizeBookDisplayLayoutConfig,
   cleanRabbinicTitles,

@@ -21,7 +21,19 @@ import type { BookDoc, CabinetDoc, LibraryMetaDoc, RelaySentItem, UnifiedShelfDo
 import type { ShelfType } from "../../shared/torah/shelfModel.ts";
 import { resolveContinueSetMetadataOnly } from "../../shared/torah/continueSetLocation.ts";
 import { buildShelfLocationKey, computeStaleShelfStatuses } from "../../shared/torah/measuredShelfStale.ts";
-import { compressImageDataUrl, compressBatchForRelay, type CompressedCapture } from "../lib/imageCompress.ts";
+import {
+  compressImageDataUrl,
+  compressBatchForRelay,
+  getCompressionPlan,
+  prepareWorkingSourceDataUrl,
+  type CompressedCapture,
+  type RelaySlotKind,
+} from "../lib/imageCompress.ts";
+import {
+  loadRelayQualityProfile,
+  saveRelayQualityProfile,
+  type RelayQualityProfile,
+} from "../lib/relayQualityPref.ts";
 import {
   clearRelayHistoryItems,
   markRelayHistoryPickedUp,
@@ -41,6 +53,7 @@ import { AiRelayMeasureStep } from "./relay/AiRelayMeasureStep.tsx";
 import { LockedShelfTopBar } from "./relay/LockedShelfTopBar.tsx";
 import { CopiesCountSelector } from "./relay/CopiesCountSelector.tsx";
 import { ImageCropModal } from "./relay/ImageCropModal.tsx";
+import { RelayQualitySelector } from "./relay/RelayQualitySelector.tsx";
 
 interface AiRelayTabProps {
   cabinets: CabinetDoc[];
@@ -161,6 +174,7 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
   const [processingPhoto, setProcessingPhoto] = useState(false);
   const [cropTarget, setCropTarget] = useState<{ slot: "standard" | "shelf-title" | "shelf-spine"; index: number; src: string } | null>(null);
   const [copiesCount, setCopiesCount] = useState<number>(1);
+  const [qualityProfile, setQualityProfile] = useState<RelayQualityProfile>(() => loadRelayQualityProfile());
   const history = useRelayHistory();
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
@@ -370,31 +384,79 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
     });
   }, [matchedExistingSet, selectedCabinet?.sync_id, shelfNumber]);
 
+  const compressSlotItemWithProfile = async (
+    sourceUrl: string,
+    slot: RelaySlotKind,
+    profile: RelayQualityProfile,
+    workingPreviewUrl?: string
+  ): Promise<CompressedCapture> => {
+    const plan = getCompressionPlan(slot, profile);
+    const compressed = await compressImageDataUrl(sourceUrl, plan.maxBytesB64, 0, {
+      highResHorizontal: plan.highResHorizontal,
+      customSteps: plan.steps,
+      slot,
+    });
+    return {
+      ...compressed,
+      rotation: 0,
+      slot,
+      highResHorizontal: plan.highResHorizontal,
+      workingPreviewUrl: workingPreviewUrl || sourceUrl,
+    };
+  };
+
+  const handleChangeQualityProfile = async (nextProfile: RelayQualityProfile) => {
+    setQualityProfile(nextProfile);
+    saveRelayQualityProfile(nextProfile);
+    if (photos.length === 0 && shelfTitlePhotos.length === 0 && shelfSpinePhotos.length === 0) {
+      return;
+    }
+    setProcessingPhoto(true);
+    try {
+      const recompressList = async (list: CompressedCapture[], slot: RelaySlotKind) =>
+        Promise.all(
+          list.map(async (item) => {
+            const working = item.workingPreviewUrl || item.previewUrl;
+            const recomputed = await compressSlotItemWithProfile(working, slot, nextProfile, working);
+            return { ...recomputed, rotation: item.rotation || 0 };
+          })
+        );
+      const [nextStd, nextTitles, nextSpines] = await Promise.all([
+        photos.length > 0 ? recompressList(photos, "standard") : Promise.resolve(photos),
+        shelfTitlePhotos.length > 0 ? recompressList(shelfTitlePhotos, "shelf-title") : Promise.resolve(shelfTitlePhotos),
+        shelfSpinePhotos.length > 0 ? recompressList(shelfSpinePhotos, "shelf-spine") : Promise.resolve(shelfSpinePhotos),
+      ]);
+      setPhotos(nextStd);
+      setShelfTitlePhotos(nextTitles);
+      setShelfSpinePhotos(nextSpines);
+    } catch {
+      // Keep existing captures intact if recompression fails
+    } finally {
+      setProcessingPhoto(false);
+    }
+  };
+
   const openCropForSlot = async (
-    slot: "standard" | "shelf-title" | "shelf-spine",
+    slot: RelaySlotKind,
     index: number
   ) => {
     const list = slot === "shelf-title" ? shelfTitlePhotos : slot === "shelf-spine" ? shelfSpinePhotos : photos;
     const item = list[index];
     if (!item) return;
+    const baseSource = item.workingPreviewUrl || item.previewUrl;
     const rot = (item.rotation || 0) % 360;
     if (rot !== 0) {
       setProcessingPhoto(true);
       try {
-        const baked = await compressImageDataUrl(
-          item.previewUrl,
-          1200000,
-          rot,
-          slot === "shelf-spine" ? { highResHorizontal: true } : undefined
-        );
-        setCropTarget({ slot, index, src: baked.previewUrl });
+        const bakedWorking = await prepareWorkingSourceDataUrl(baseSource, rot);
+        setCropTarget({ slot, index, src: bakedWorking });
       } catch {
-        setCropTarget({ slot, index, src: item.previewUrl });
+        setCropTarget({ slot, index, src: baseSource });
       } finally {
         setProcessingPhoto(false);
       }
     } else {
-      setCropTarget({ slot, index, src: item.previewUrl });
+      setCropTarget({ slot, index, src: baseSource });
     }
   };
 
@@ -403,14 +465,12 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
     const { slot, index } = cropTarget;
     setProcessingPhoto(true);
     try {
-      const maxBudget = getSlotBudget(slot);
-      const compressed = await compressImageDataUrl(
+      const normalized = await compressSlotItemWithProfile(
         croppedDataUrl,
-        maxBudget,
-        0,
-        slot === "shelf-spine" ? { highResHorizontal: true } : undefined
+        slot,
+        qualityProfile,
+        croppedDataUrl
       );
-      const normalized: CompressedCapture = { ...compressed, rotation: 0 };
       if (slot === "shelf-title") {
         setShelfTitlePhotos((prev) => prev.map((item, i) => (i === index ? normalized : item)));
       } else if (slot === "shelf-spine") {
@@ -436,20 +496,12 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
     setExistingFilter("");
   };
 
-  const getSlotBudget = (slot: "standard" | "shelf-title" | "shelf-spine") =>
-    slot === "shelf-spine" ? 340000 : slot === "shelf-title" ? 280000 : 380000;
-
   const appendCompressedDataUrl = async (
     dataUrl: string,
-    slot: "standard" | "shelf-title" | "shelf-spine" = activeCaptureSlotRef.current
+    slot: RelaySlotKind = activeCaptureSlotRef.current
   ) => {
-    const maxBudget = getSlotBudget(slot);
-    const compressed = await compressImageDataUrl(
-      dataUrl,
-      maxBudget,
-      0,
-      slot === "shelf-spine" ? { highResHorizontal: true } : undefined
-    );
+    const workingUrl = await prepareWorkingSourceDataUrl(dataUrl, 0);
+    const compressed = await compressSlotItemWithProfile(workingUrl, slot, qualityProfile, workingUrl);
     if (slot === "shelf-title") {
       setShelfTitlePhotos((prev) => [...prev, compressed].slice(0, 3));
     } else if (slot === "shelf-spine") {
@@ -479,7 +531,7 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
       try {
         setProcessingPhoto(true);
         const photo = await Camera.getPhoto({
-          quality: 88,
+          quality: 92,
           allowEditing: false,
           resultType: CameraResultType.DataUrl,
           source: CameraSource.Camera,
@@ -521,7 +573,7 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
       try {
         setProcessingPhoto(true);
         const photo = await Camera.getPhoto({
-          quality: 88,
+          quality: 92,
           allowEditing: false,
           resultType: CameraResultType.DataUrl,
           source: CameraSource.Photos,
@@ -590,7 +642,11 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
         const newEntries: RelaySentItem[] = [];
         try {
           for (let i = 0; i < photos.length; i++) {
-            const singleBatch = await compressBatchForRelay([photos[i]], 420000, 1);
+            const singleBatch = await compressBatchForRelay([photos[i]], {
+              profile: qualityProfile,
+              isShelfSet: false,
+              titleCount: 1,
+            });
             const relayId = await onSendRelay({
               mainBase64: singleBatch.mainBase64,
               extraBase64s: [],
@@ -640,7 +696,11 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
       const ordered = isShelf ? [...shelfTitlePhotos, ...shelfSpinePhotos] : photos;
       const totalPhotoCount = ordered.length;
       const titleCount = isShelf ? shelfTitlePhotos.length : 1;
-      const batch = await compressBatchForRelay(ordered, ordered.length * 360000, titleCount);
+      const batch = await compressBatchForRelay(ordered, {
+        profile: qualityProfile,
+        isShelfSet: isShelf,
+        titleCount,
+      });
       const relayId = await onSendRelay({
         mainBase64: batch.mainBase64,
         extraBase64s: batch.extraBase64s,
@@ -1034,6 +1094,14 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
           <span>{feedback.text}</span>
         </div>
       )}
+
+      <RelayQualitySelector
+        value={qualityProfile}
+        onChange={(next) => {
+          void handleChangeQualityProfile(next);
+        }}
+        disabled={sending || processingPhoto}
+      />
 
       {/* Mode Switcher */}
       <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-[var(--otzar-surface-alt)] p-1 border border-[var(--otzar-border-muted)]">
@@ -1558,6 +1626,8 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
         imageSrc={cropTarget?.src || ""}
         title={cropTarget?.slot === "shelf-spine" ? "חיתוך צילום שדרות" : "חיתוך תמונה"}
         subtitle="גרור את הפינות כדי להשאיר רק את הספרים הרצויים לפני השליחה"
+        maxOutputDim={cropTarget?.slot === "shelf-spine" ? 3200 : 2400}
+        jpegQuality={0.94}
         busy={processingPhoto}
         onClose={() => setCropTarget(null)}
         onConfirm={async (res) => {

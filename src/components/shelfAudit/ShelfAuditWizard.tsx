@@ -228,7 +228,10 @@ export const ShelfAuditWizard: React.FC<ShelfAuditWizardProps> = ({
         const sb = String(b.set_name || b.title || "");
         const c = sa.localeCompare(sb, "he");
         if (c !== 0) return c;
-        return (Number(a.set_global_number) || 0) - (Number(b.set_global_number) || 0);
+        return (
+          (Number(a.set_global_number) || 0) - (Number(b.set_global_number) || 0) ||
+          (Number(a.set_global_end) || 0) - (Number(b.set_global_end) || 0)
+        );
       });
 
     setDraftItems(

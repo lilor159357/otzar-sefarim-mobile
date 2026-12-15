@@ -560,6 +560,7 @@ export class MobileOtzarClient {
         set_name: raw.set_name ? String(raw.set_name) : undefined,
         sub_series: raw.sub_series ? String(raw.sub_series) : undefined,
         set_global_number: raw.set_global_number != null ? Number(raw.set_global_number) : null,
+        set_global_end: raw.set_global_end != null ? Number(raw.set_global_end) : null,
         coverage_range: raw.coverage_range ? String(raw.coverage_range) : undefined,
         author: String(raw.author || ""),
         authors_json: raw.authors_json ? String(raw.authors_json) : Array.isArray(raw.authors) ? JSON.stringify(raw.authors) : undefined,

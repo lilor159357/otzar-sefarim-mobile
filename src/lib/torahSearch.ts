@@ -13,7 +13,11 @@ import {
   matchCoverageRange,
   parseHebrewOrArabicNumber,
   formatHebrewGlobalNumber,
+  formatHebrewGlobalRange,
   parseGlobalNumberInput,
+  parseGlobalNumberRangeInput,
+  normalizeGlobalNumberRange,
+  type GlobalNumberRange,
   cleanRabbinicTitles,
   normalizeAuthorFilterKey,
   normalizeAuthorsList,
@@ -44,7 +48,11 @@ import {
 
 export {
   formatHebrewGlobalNumber,
+  formatHebrewGlobalRange,
   parseGlobalNumberInput,
+  parseGlobalNumberRangeInput,
+  normalizeGlobalNumberRange,
+  type GlobalNumberRange,
   formatBookDisplayParts,
   sanitizeBookDisplayLayoutConfig,
   cleanRabbinicTitles,
@@ -388,6 +396,8 @@ export interface MobileSetVolumeGroup {
   volumeLabel: string;
   subSeriesLabel: string;
   minGlobalNumber: number | null;
+  minGlobalEnd: number | null;
+  globalRangeLabel: string;
   coverageSummary: string;
   books: BookDoc[];
   totalCopies: number;
@@ -422,10 +432,14 @@ export function groupMobileSetVolumes(
     const rep = sortedList[0];
     const volumeLabel = String(rep.volume || "").trim() || "ללא ציון כרך";
     const subSeriesLabel = String(rep.sub_series || "").trim();
-    const globalNums = sortedList
-      .map((x) => (x.set_global_number != null && Number.isFinite(Number(x.set_global_number)) ? Number(x.set_global_number) : null))
-      .filter((n): n is number => n != null);
-    const minGlobalNumber = globalNums.length > 0 ? Math.min(...globalNums) : null;
+    const globalRanges = sortedList
+      .map((x) => normalizeGlobalNumberRange(x.set_global_number, x.set_global_end))
+      .filter((r): r is GlobalNumberRange => r != null);
+    globalRanges.sort((a, b) => a.start - b.start || (a.end ?? a.start) - (b.end ?? b.start));
+    const firstRange = globalRanges[0] ?? null;
+    const minGlobalNumber = firstRange ? firstRange.start : null;
+    const minGlobalEnd = firstRange ? firstRange.end : null;
+    const globalRangeLabel = formatHebrewGlobalRange(minGlobalNumber, minGlobalEnd);
     const covs = Array.from(new Set(sortedList.map((x) => String(x.coverage_range || "").trim()).filter(Boolean)));
     const availableCount = sortedList.filter((x) => x.status === "available").length;
     const loanedCount = sortedList.filter((x) => x.status === "loaned").length;
@@ -441,6 +455,8 @@ export function groupMobileSetVolumes(
       volumeLabel,
       subSeriesLabel,
       minGlobalNumber,
+      minGlobalEnd,
+      globalRangeLabel,
       coverageSummary: covs.join(" · "),
       books: sortedList,
       totalCopies: sortedList.length,
@@ -456,6 +472,7 @@ export function groupMobileSetVolumes(
         volume: a.volumeLabel,
         sub_series: a.subSeriesLabel,
         set_global_number: a.minGlobalNumber,
+        set_global_end: a.minGlobalEnd,
         title: a.books[0]?.title,
         barcode: a.books[0]?.barcode,
       },
@@ -463,6 +480,7 @@ export function groupMobileSetVolumes(
         volume: b.volumeLabel,
         sub_series: b.subSeriesLabel,
         set_global_number: b.minGlobalNumber,
+        set_global_end: b.minGlobalEnd,
         title: b.books[0]?.title,
         barcode: b.books[0]?.barcode,
       },

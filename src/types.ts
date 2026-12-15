@@ -59,6 +59,7 @@ export interface BookDoc {
   set_name?: string;
   sub_series?: string;
   set_global_number?: number | null;
+  set_global_end?: number | null;
   coverage_range?: string;
   author: string;
   authors_json?: string;

@@ -85,13 +85,15 @@ function normalizeFinalHebrewLetters(letters: string): string {
     .replace(/ץ/g, "צ");
 }
 
-export function parseGlobalNumberInput(raw: string | number | null | undefined): number | null {
-  if (raw == null) return null;
-  if (typeof raw === "number") {
-    const n = Math.round(raw);
-    return Number.isFinite(n) && n > 0 && n <= 999 ? n : null;
-  }
-  let s = String(raw).trim();
+export interface GlobalNumberRange {
+  start: number;
+  end: number | null;
+}
+
+const MAX_GLOBAL_NUMBER_RANGE_SPAN = 25;
+
+function parseSingleGlobalNumberToken(rawToken: string): number | null {
+  let s = String(rawToken || "").trim();
   if (!s) return null;
   s = s.replace(/^(?:כרך|חלק|מספר|מס[׳']?)\s+/i, "").replace(/^#+/, "").trim();
   if (!s || /\s/.test(s)) return null;
@@ -109,6 +111,118 @@ export function parseGlobalNumberInput(raw: string | number | null | undefined):
   if (rem === 15 && canonical.endsWith("טו") && letters === canonical.slice(0, -2) + "יה") return val;
   if (rem === 16 && canonical.endsWith("טז") && letters === canonical.slice(0, -2) + "יו") return val;
   return null;
+}
+
+export function normalizeGlobalNumberRange(
+  startRaw: unknown,
+  endRaw?: unknown
+): GlobalNumberRange | null {
+  if (startRaw == null || startRaw === "") return null;
+  if (typeof startRaw === "string" && (endRaw == null || endRaw === "")) {
+    const parsed = parseGlobalNumberRangeInput(startRaw);
+    if (parsed) return parsed;
+  }
+  const startNum = typeof startRaw === "number" ? Math.round(startRaw) : parseSingleGlobalNumberToken(String(startRaw));
+  if (startNum == null || !Number.isFinite(startNum) || startNum <= 0 || startNum > 999) {
+    return null;
+  }
+  if (endRaw == null || endRaw === "") {
+    return { start: startNum, end: null };
+  }
+  const endNum = typeof endRaw === "number" ? Math.round(endRaw) : parseSingleGlobalNumberToken(String(endRaw));
+  if (endNum == null || !Number.isFinite(endNum) || endNum <= 0 || endNum > 999) {
+    return { start: startNum, end: null };
+  }
+  if (endNum === startNum) {
+    return { start: startNum, end: null };
+  }
+  const start = Math.min(startNum, endNum);
+  const end = Math.max(startNum, endNum);
+  if (end - start > MAX_GLOBAL_NUMBER_RANGE_SPAN) {
+    return { start, end: null };
+  }
+  return { start, end };
+}
+
+export function formatHebrewGlobalRange(
+  start: number | null | undefined,
+  end?: number | null | undefined
+): string {
+  const startStr = formatHebrewGlobalNumber(start);
+  if (!startStr) return "";
+  if (end == null) return startStr;
+  const sNum = Math.round(Number(start));
+  const eNum = Math.round(Number(end));
+  if (!Number.isFinite(eNum) || eNum <= sNum || eNum - sNum > MAX_GLOBAL_NUMBER_RANGE_SPAN) {
+    return startStr;
+  }
+  const endStr = formatHebrewGlobalNumber(eNum);
+  return endStr ? `${startStr}–${endStr}` : startStr;
+}
+
+/**
+ * Parses a single global number or contiguous range (e.g. "ג", "4", "ד-ה", "ד׳–ה׳", "4-5", "ד, ה", "א, ב, ג").
+ * Reversed dash ranges (e.g. "ה-ד") are normalized to start..end.
+ * Non-contiguous comma lists (e.g. "א, ג") return null so gaps are never falsely marked as covered.
+ */
+export function parseGlobalNumberRangeInput(
+  raw: string | number | null | undefined
+): GlobalNumberRange | null {
+  if (raw == null) return null;
+  if (typeof raw === "number") {
+    const n = Math.round(raw);
+    return Number.isFinite(n) && n > 0 && n <= 999 ? { start: n, end: null } : null;
+  }
+  let s = String(raw).trim();
+  if (!s) return null;
+  s = s.replace(/^(?:כרכים|חלקים|כרך|חלק|מספר|מס[׳']?)\s+/i, "").replace(/^#+/, "").trim();
+  if (!s) return null;
+
+  const isDigitToken = (tok: string) => /^\d+$/.test(tok.replace(/^(?:כרך|חלק|מספר|מס[׳']?)\s+/i, "").replace(/^#+/, "").trim());
+
+  if (/[-–—]/.test(s)) {
+    const parts = s.split(/\s*[-–—]+\s*/).filter(Boolean);
+    if (parts.length !== 2) return null;
+    if (isDigitToken(parts[0]) !== isDigitToken(parts[1])) return null;
+    const a = parseSingleGlobalNumberToken(parts[0]);
+    const b = parseSingleGlobalNumberToken(parts[1]);
+    if (a == null || b == null) return null;
+    const start = Math.min(a, b);
+    const end = Math.max(a, b);
+    if (end - start > MAX_GLOBAL_NUMBER_RANGE_SPAN) return null;
+    return { start, end: end > start ? end : null };
+  }
+
+  if (/[,،]/.test(s)) {
+    const parts = s.split(/\s*[,،]+\s*/).filter(Boolean);
+    if (parts.length < 2) return null;
+    const nums: number[] = [];
+    for (const p of parts) {
+      const n = parseSingleGlobalNumberToken(p);
+      if (n == null) return null;
+      nums.push(n);
+    }
+    const uniqueSorted = Array.from(new Set(nums)).sort((x, y) => x - y);
+    if (uniqueSorted.length === 1) {
+      return { start: uniqueSorted[0], end: null };
+    }
+    for (let i = 1; i < uniqueSorted.length; i++) {
+      if (uniqueSorted[i] !== uniqueSorted[i - 1] + 1) {
+        return null;
+      }
+    }
+    const start = uniqueSorted[0];
+    const end = uniqueSorted[uniqueSorted.length - 1];
+    if (end - start > MAX_GLOBAL_NUMBER_RANGE_SPAN) return null;
+    return { start, end };
+  }
+
+  const single = parseSingleGlobalNumberToken(s);
+  return single != null ? { start: single, end: null } : null;
+}
+
+export function parseGlobalNumberInput(raw: string | number | null | undefined): number | null {
+  return parseGlobalNumberRangeInput(raw)?.start ?? null;
 }
 
 export function parseVolumeNotationRules(raw: unknown): VolumeNotationRule[] {
@@ -633,6 +747,7 @@ export interface SetSortableBook {
   volume?: string;
   sub_series?: string;
   set_global_number?: number | null;
+  set_global_end?: number | null;
   barcode?: string;
 }
 
@@ -655,7 +770,12 @@ export function compareSetBooks(
 
   if (ga != null && gb == null) return -1;
   if (ga == null && gb != null) return 1;
-  if (ga != null && gb != null && ga !== gb) return ga - gb;
+  if (ga != null && gb != null) {
+    if (ga !== gb) return ga - gb;
+    const ea = normalizePositiveGlobalNumber(a.set_global_end) ?? ga;
+    const eb = normalizePositiveGlobalNumber(b.set_global_end) ?? gb;
+    if (ea !== eb) return ea - eb;
+  }
 
   const sa = String(a.sub_series || "").trim();
   const sb = String(b.sub_series || "").trim();
@@ -696,8 +816,11 @@ export function compareSetBooksByVolume(
   // 1. Entries with explicit set_global_number > 0 come first, ordered by set_global_number
   if (ga != null && gb == null) return -1;
   if (ga == null && gb != null) return 1;
-  if (ga != null && gb != null && ga !== gb) {
-    return ga - gb;
+  if (ga != null && gb != null) {
+    if (ga !== gb) return ga - gb;
+    const ea = normalizePositiveGlobalNumber(a.set_global_end) ?? ga;
+    const eb = normalizePositiveGlobalNumber(b.set_global_end) ?? gb;
+    if (ea !== eb) return ea - eb;
   }
 
   // 2. Natural Torah/numeric volume ranking (חלק א', חלק ב', ..., 1, 2, א-1)
@@ -1125,6 +1248,7 @@ export function computeMissingSetSlots(
     volume?: string;
     coverage_range?: string;
     set_global_number?: number | null;
+    set_global_end?: number | null;
   }>,
   setName: string,
   ignoredKeys?: Set<string>
@@ -1221,6 +1345,9 @@ export function computeMissingSetSlots(
             const rootVolKey = makeMissingVolumeIgnoreKey(cleanSet, "", "volume", i);
             if (seenKeys.has(rootVolKey)) continue;
           }
+          if (slotType === "volume" && subSeries === "" && globalIndexToBook.has(i)) {
+            continue;
+          }
           const key = makeMissingVolumeIgnoreKey(cleanSet, subSeries, slotType, i);
           if (seenKeys.has(key)) continue;
           seenKeys.add(key);
@@ -1245,15 +1372,22 @@ export function computeMissingSetSlots(
     }
   };
 
-  // Track global numbers across the set
+  // Track global numbers across the set (covering both single numbers and start..end ranges)
   const globalIndexToBook = new Map<number, BookEntry>();
   let explicitGlobalCount = 0;
   for (const b of books) {
     const gn = b.set_global_number != null ? Number(b.set_global_number) : 0;
     if (Number.isFinite(gn) && gn > 0) {
       explicitGlobalCount += 1;
-      const rounded = Math.round(gn);
-      if (!globalIndexToBook.has(rounded)) globalIndexToBook.set(rounded, b);
+      const start = Math.round(gn);
+      const rawEnd = b.set_global_end != null ? Number(b.set_global_end) : 0;
+      const end =
+        Number.isFinite(rawEnd) && rawEnd > start && rawEnd - start <= 25
+          ? Math.round(rawEnd)
+          : start;
+      for (let k = start; k <= end; k++) {
+        if (!globalIndexToBook.has(k)) globalIndexToBook.set(k, b);
+      }
     }
   }
 
@@ -1266,9 +1400,24 @@ export function computeMissingSetSlots(
     let sampleVol = "";
     for (const b of list) {
       if (!sampleVol && String(b.volume || "").trim()) sampleVol = String(b.volume || "").trim();
-      const idx = extractVolumeNumberIndex(b.volume, null);
-      if (idx != null && idx > 0 && !volIndexToBook.has(idx)) {
-        volIndexToBook.set(idx, b);
+      const volRange = parseGlobalNumberRangeInput(b.volume);
+      if (volRange && volRange.end != null && volRange.end > volRange.start) {
+        for (let k = volRange.start; k <= volRange.end; k++) {
+          if (!volIndexToBook.has(k)) volIndexToBook.set(k, b);
+        }
+      } else {
+        const idx = extractVolumeNumberIndex(b.volume, null);
+        if (idx != null && idx > 0) {
+          const gnStart = b.set_global_number != null ? Math.round(Number(b.set_global_number)) : 0;
+          const gnEnd = b.set_global_end != null ? Math.round(Number(b.set_global_end)) : 0;
+          const end =
+            !subSeries && gnStart === idx && Number.isFinite(gnEnd) && gnEnd > idx && gnEnd - idx <= 25
+              ? gnEnd
+              : idx;
+          for (let k = idx; k <= end; k++) {
+            if (!volIndexToBook.has(k)) volIndexToBook.set(k, b);
+          }
+        }
       }
     }
     if (volIndexToBook.size === 0) continue;
@@ -1359,6 +1508,7 @@ interface SameSetMetaBook {
   coverage_range?: string;
   title?: string;
   set_global_number?: number | null;
+  set_global_end?: number | null;
 }
 
 interface PrecomputedSetSubSeriesStats {
@@ -1450,6 +1600,7 @@ export function shouldSuppressSingleVolumeLabel(
     coverage_range?: string;
     title?: string;
     set_global_number?: number | null;
+    set_global_end?: number | null;
   },
   sameSetBooks?: Array<{
     sub_series?: string;
@@ -1457,6 +1608,7 @@ export function shouldSuppressSingleVolumeLabel(
     coverage_range?: string;
     title?: string;
     set_global_number?: number | null;
+    set_global_end?: number | null;
   }>
 ): boolean {
   const vol = String(book.volume || "").trim();

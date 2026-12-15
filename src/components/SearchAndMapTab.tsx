@@ -910,9 +910,9 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
                                 >
                                   <div className="min-w-0">
                                     <div className="font-semibold text-[var(--otzar-text)]">
-                                      {grp.minGlobalNumber != null && (
+                                      {grp.globalRangeLabel && (
                                         <span className="ml-1 text-[11px] text-[var(--otzar-text-muted)] tabular-nums">
-                                          [#{grp.minGlobalNumber}]
+                                          [{grp.globalRangeLabel}]
                                         </span>
                                       )}
                                       {grp.volumeLabel}

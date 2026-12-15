@@ -1,0 +1,514 @@
+import {
+  formatHebrewGlobalNumber,
+  formatHebrewNumeralWithPunctuation,
+  normalizeCanonInput,
+  numberToHebrewGematriya,
+  extractVolumeNumberIndex,
+  isVolumeAlreadyInTitle,
+  shouldSuppressSingleVolumeLabel,
+  joinCategoriesDisplay,
+  resolveBookCategories,
+} from "./volumeAndCoverage.ts";
+
+export type DisplayFieldKey =
+  | "sub_series"
+  | "volume"
+  | "coverage_range"
+  | "set_global_number"
+  | "category"
+  | "edition"
+  | "pub_year"
+  | "format_size"
+  | "thickness_mm"
+  | "set_name";
+
+export type GlobalNumberDisplayFormat = "letter" | "chelek" | "kerech";
+
+export const GLOBAL_NUMBER_FORMAT_OPTIONS: Array<{
+  value: GlobalNumberDisplayFormat;
+  label: string;
+  example: string;
+}> = [
+  { value: "letter", label: "אות בלבד (ג׳)", example: "ג׳" },
+  { value: "chelek", label: "חלק (חלק ג׳)", example: "חלק ג׳" },
+  { value: "kerech", label: "כרך (כרך ג׳)", example: "כרך ג׳" },
+];
+
+export interface DisplayFieldOption {
+  key: DisplayFieldKey;
+  label: string;
+  example: string;
+}
+
+export const DISPLAY_FIELD_OPTIONS: DisplayFieldOption[] = [
+  { key: "set_global_number", label: "מספר חלק/כרך כללי בסדרה", example: "ג׳" },
+  { key: "sub_series", label: "תת-סדרה / מסכת", example: "מועד" },
+  { key: "volume", label: "כרך / חלק פנימי", example: "חלק א׳" },
+  { key: "coverage_range", label: "טווח סימנים / דפים", example: "דפים ב׳–ל״ו" },
+  { key: "set_name", label: "שם הסט / סדרה", example: "סט: אגרות משה" },
+  { key: "category", label: "קטגוריה", example: "שו״ת" },
+  { key: "edition", label: "מהדורה", example: "מהדורה: רגילה" },
+  { key: "pub_year", label: "שנת הוצאה", example: "שנת הוצאה: תשי״ט" },
+  { key: "format_size", label: "פורמט / גודל", example: "בינוני" },
+  { key: "thickness_mm", label: "עובי שדרה", example: "35 מ\"מ" },
+];
+
+const ALL_DISPLAY_FIELD_KEYS = new Set<DisplayFieldKey>(DISPLAY_FIELD_OPTIONS.map((o) => o.key));
+
+export interface DisplayLayoutRule {
+  prefixFields: DisplayFieldKey[];
+  headerFields: DisplayFieldKey[];
+  subtitleFields: DisplayFieldKey[];
+  globalNumberFormat?: GlobalNumberDisplayFormat;
+}
+
+export interface SetDisplayOverrideRule extends DisplayLayoutRule {
+  setName: string;
+}
+
+export interface BookDisplayLayoutConfig {
+  global: {
+    customized: boolean;
+    prefixFields: DisplayFieldKey[];
+    headerFields: DisplayFieldKey[];
+    subtitleFields: DisplayFieldKey[];
+    globalNumberFormat?: GlobalNumberDisplayFormat;
+  };
+  setOverrides: Record<string, SetDisplayOverrideRule>;
+}
+
+export const DEFAULT_DISPLAY_LAYOUT_RULE: DisplayLayoutRule = {
+  prefixFields: ["set_global_number"],
+  headerFields: ["sub_series", "volume"],
+  subtitleFields: [
+    "set_name",
+    "category",
+    "coverage_range",
+    "edition",
+    "pub_year",
+    "format_size",
+    "thickness_mm",
+  ],
+  globalNumberFormat: "letter",
+};
+
+export const DEFAULT_BOOK_DISPLAY_LAYOUT: BookDisplayLayoutConfig = {
+  global: {
+    customized: false,
+    prefixFields: [...DEFAULT_DISPLAY_LAYOUT_RULE.prefixFields],
+    headerFields: [...DEFAULT_DISPLAY_LAYOUT_RULE.headerFields],
+    subtitleFields: [...DEFAULT_DISPLAY_LAYOUT_RULE.subtitleFields],
+    globalNumberFormat: DEFAULT_DISPLAY_LAYOUT_RULE.globalNumberFormat,
+  },
+  setOverrides: {},
+};
+
+export function sanitizeGlobalNumberFormat(raw: unknown): GlobalNumberDisplayFormat {
+  if (raw === "chelek" || raw === "kerech" || raw === "letter") return raw;
+  return "letter";
+}
+
+export function normalizeSetOverrideKey(setName: string | undefined | null): string {
+  const raw = String(setName || "").trim();
+  if (!raw) return "";
+  return normalizeCanonInput(raw) || raw.toLowerCase();
+}
+
+function sanitizeDisplayFieldList(raw: unknown, exclude?: Set<DisplayFieldKey>): DisplayFieldKey[] {
+  if (!Array.isArray(raw)) return [];
+  const out: DisplayFieldKey[] = [];
+  const seen = new Set<DisplayFieldKey>();
+  for (const item of raw) {
+    const k = String(item || "").trim() as DisplayFieldKey;
+    if (!ALL_DISPLAY_FIELD_KEYS.has(k)) continue;
+    if (seen.has(k)) continue;
+    if (exclude && exclude.has(k)) continue;
+    seen.add(k);
+    out.push(k);
+  }
+  return out;
+}
+
+export function sanitizeBookDisplayLayoutConfig(raw: unknown): BookDisplayLayoutConfig {
+  const base: BookDisplayLayoutConfig = {
+    global: {
+      customized: false,
+      prefixFields: [...DEFAULT_DISPLAY_LAYOUT_RULE.prefixFields],
+      headerFields: [...DEFAULT_DISPLAY_LAYOUT_RULE.headerFields],
+      subtitleFields: [...DEFAULT_DISPLAY_LAYOUT_RULE.subtitleFields],
+      globalNumberFormat: DEFAULT_DISPLAY_LAYOUT_RULE.globalNumberFormat,
+    },
+    setOverrides: {},
+  };
+  if (!raw || typeof raw !== "object") return base;
+  const rec = raw as Record<string, unknown>;
+  if (rec.global && typeof rec.global === "object") {
+    const g = rec.global as Record<string, unknown>;
+    const customized = Boolean(g.customized);
+    const prefixFields = Array.isArray(g.prefixFields)
+      ? sanitizeDisplayFieldList(g.prefixFields)
+      : customized
+      ? []
+      : [...DEFAULT_DISPLAY_LAYOUT_RULE.prefixFields];
+    const usedInPrefix = new Set<DisplayFieldKey>(prefixFields);
+    const headerFields = Array.isArray(g.headerFields)
+      ? sanitizeDisplayFieldList(g.headerFields, usedInPrefix)
+      : DEFAULT_DISPLAY_LAYOUT_RULE.headerFields.filter((k) => !usedInPrefix.has(k));
+    const usedBeforeSubtitle = new Set<DisplayFieldKey>([...prefixFields, ...headerFields]);
+    const subtitleFields = Array.isArray(g.subtitleFields)
+      ? sanitizeDisplayFieldList(g.subtitleFields, usedBeforeSubtitle)
+      : DEFAULT_DISPLAY_LAYOUT_RULE.subtitleFields.filter((k) => !usedBeforeSubtitle.has(k));
+    base.global = {
+      customized,
+      prefixFields,
+      headerFields,
+      subtitleFields,
+      globalNumberFormat: sanitizeGlobalNumberFormat(g.globalNumberFormat),
+    };
+  }
+  if (rec.setOverrides && typeof rec.setOverrides === "object" && !Array.isArray(rec.setOverrides)) {
+    const overridesObj = rec.setOverrides as Record<string, unknown>;
+    for (const [k, v] of Object.entries(overridesObj)) {
+      if (!v || typeof v !== "object") continue;
+      const ov = v as Record<string, unknown>;
+      const setName = String(ov.setName || k).trim();
+      const normKey = normalizeSetOverrideKey(setName || k);
+      if (!normKey) continue;
+      const prefixFields = Array.isArray(ov.prefixFields) ? sanitizeDisplayFieldList(ov.prefixFields) : [];
+      const usedInPrefix = new Set<DisplayFieldKey>(prefixFields);
+      const headerFields = sanitizeDisplayFieldList(ov.headerFields, usedInPrefix);
+      const usedBeforeSubtitle = new Set<DisplayFieldKey>([...prefixFields, ...headerFields]);
+      const subtitleFields = sanitizeDisplayFieldList(ov.subtitleFields, usedBeforeSubtitle);
+      base.setOverrides[normKey] = {
+        setName: setName || normKey,
+        prefixFields,
+        headerFields,
+        subtitleFields,
+        globalNumberFormat: sanitizeGlobalNumberFormat(ov.globalNumberFormat),
+      };
+    }
+  }
+  return base;
+}
+
+export function findSetDisplayOverride(
+  layout: BookDisplayLayoutConfig | undefined | null,
+  setName: string | undefined | null
+): SetDisplayOverrideRule | null {
+  if (!layout || !layout.setOverrides || !setName) return null;
+  const normKey = normalizeSetOverrideKey(setName);
+  if (normKey && layout.setOverrides[normKey]) return layout.setOverrides[normKey];
+  const trimmed = String(setName).trim();
+  if (trimmed && layout.setOverrides[trimmed]) return layout.setOverrides[trimmed];
+  return null;
+}
+
+export interface DisplayFormatBookInput {
+  title?: string;
+  titles?: unknown;
+  titles_json?: unknown;
+  set_name?: string;
+  sub_series?: string;
+  volume?: string;
+  coverage_range?: string;
+  set_global_number?: number | null;
+  category?: string;
+  categories?: unknown;
+  categories_json?: unknown;
+  edition?: string;
+  pub_year?: string;
+  format_size?: string;
+  thickness_mm?: number | null;
+}
+
+export function formatSetGlobalNumberLabel(
+  gnRaw: unknown,
+  format: GlobalNumberDisplayFormat = "letter"
+): string {
+  const heb = formatHebrewGlobalNumber(gnRaw as number | null | undefined);
+  if (!heb) return "";
+  if (format === "chelek") return `חלק ${heb}`;
+  if (format === "kerech") return `כרך ${heb}`;
+  return heb;
+}
+
+export function formatDisplayFieldValue(
+  book: DisplayFormatBookInput,
+  key: DisplayFieldKey,
+  globalNumberFormat: GlobalNumberDisplayFormat = "letter"
+): string {
+  switch (key) {
+    case "sub_series":
+      return String(book.sub_series || "").trim();
+    case "volume":
+      return String(book.volume || "").trim();
+    case "coverage_range":
+      return String(book.coverage_range || "").trim();
+    case "set_global_number":
+      return formatSetGlobalNumberLabel(book.set_global_number, globalNumberFormat);
+    case "category":
+      return joinCategoriesDisplay(resolveBookCategories(book), book.category);
+    case "edition": {
+      const ed = String(book.edition || "").trim();
+      return ed ? `מהדורה: ${ed}` : "";
+    }
+    case "pub_year": {
+      const yr = String(book.pub_year || "").trim();
+      return yr ? `שנת הוצאה: ${yr}` : "";
+    }
+    case "format_size":
+      return String(book.format_size || "").trim();
+    case "thickness_mm": {
+      const th = book.thickness_mm != null ? Number(book.thickness_mm) : Number.NaN;
+      return Number.isFinite(th) && th > 0 ? `${th} מ"מ` : "";
+    }
+    case "set_name": {
+      const sn = String(book.set_name || "").trim();
+      return sn ? `סט: ${sn}` : "";
+    }
+    default:
+      return "";
+  }
+}
+
+function hasSelfExpressingVolumeNumber(vol: string): boolean {
+  if (!vol) return false;
+  if (extractVolumeNumberIndex(vol, null) != null) return true;
+  const normalized = vol.replace(/["״]/g, '"').replace(/['׳]/g, "'").trim();
+  if (/^(\*+|•+|★+|✦+|●+|◆+|▪+|◊+)$/.test(normalized)) return true;
+  if (/^(?:כרך|כרכים|חלק|חלקים|ספר|כ['"]|ח['"])(?:\s+|$)/.test(normalized)) return true;
+  if (/^(?:[א-ת]{1,2}['"]?|\d{1,3})(?:\s*[-–—,/]\s*(?:[א-ת]{1,2}['"]?|\d{1,3}))+$/.test(normalized)) return true;
+  return false;
+}
+
+export function isSetGlobalNumberRedundantInAutoDisplay(book: DisplayFormatBookInput): boolean {
+  const n = book.set_global_number != null ? Number(book.set_global_number) : Number.NaN;
+  if (!Number.isFinite(n) || n <= 0) return true;
+  const gn = Math.round(n);
+  const vol = String(book.volume || "").trim();
+  const sub = String(book.sub_series || "").trim();
+  const titleStr = String(book.title || "").trim();
+  const hebPlain = gn <= 999 ? numberToHebrewGematriya(gn) : String(gn);
+  const hebPunct = gn <= 999 ? formatHebrewNumeralWithPunctuation(gn) : String(gn);
+
+  // When there is no sub_series and volume already expresses numbering/range (e.g. "חלק א׳–ב׳", "חלק ג׳–ד׳", "כרך ב׳"),
+  // omit global prefix so the list stays clean and consistent without competing numbers.
+  if (!sub && vol && hasSelfExpressingVolumeNumber(vol)) {
+    return true;
+  }
+
+  if (
+    titleStr &&
+    (isVolumeAlreadyInTitle(titleStr, `כרך ${hebPunct}`) ||
+      isVolumeAlreadyInTitle(titleStr, `כרך ${hebPlain}`) ||
+      isVolumeAlreadyInTitle(titleStr, `כרך ${gn}`) ||
+      isVolumeAlreadyInTitle(titleStr, `חלק ${hebPunct}`) ||
+      isVolumeAlreadyInTitle(titleStr, `חלק ${hebPlain}`) ||
+      isVolumeAlreadyInTitle(titleStr, `חלק ${gn}`) ||
+      isVolumeAlreadyInTitle(titleStr, `ספר ${hebPunct}`) ||
+      isVolumeAlreadyInTitle(titleStr, `ספר ${hebPlain}`) ||
+      (!sub && (isVolumeAlreadyInTitle(titleStr, hebPunct) || isVolumeAlreadyInTitle(titleStr, String(gn)))))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export interface FormattedBookDisplayParts {
+  prefixParts: string[];
+  headerParts: string[];
+  subtitleParts: string[];
+  isCustomRule: boolean;
+  source: "set_override" | "global_custom" | "auto";
+}
+
+function buildAutoHeaderParts(showSub: boolean, subTrim: string, showVol: boolean, volTrim: string): string[] {
+  if (showSub && showVol && volTrim) {
+    return [`${subTrim} (${volTrim})`];
+  }
+  if (showSub) return [subTrim];
+  if (showVol && volTrim) return [volTrim];
+  return [];
+}
+
+function resolveRuleFieldGroup(
+  book: DisplayFormatBookInput,
+  fields: DisplayFieldKey[],
+  options: {
+    showVol: boolean;
+    showSub: boolean;
+    subTrim: string;
+    volTrim: string;
+    hideGlobalNum: boolean;
+    numberFormat: GlobalNumberDisplayFormat;
+    mode: "desktop" | "mobile_list" | "mobile_detail";
+    pairSubAndVol: boolean;
+  }
+): string[] {
+  const { showVol, showSub, subTrim, volTrim, hideGlobalNum, numberFormat, mode, pairSubAndVol } = options;
+  const hasBothSubAndVol = pairSubAndVol && fields.includes("sub_series") && fields.includes("volume");
+  const out: string[] = [];
+  let emittedPairedSubVol = false;
+
+  for (const key of fields) {
+    if (key === "sub_series") {
+      if (hasBothSubAndVol) {
+        if (!emittedPairedSubVol) {
+          emittedPairedSubVol = true;
+          out.push(...buildAutoHeaderParts(showSub, subTrim, showVol, volTrim));
+        }
+        continue;
+      }
+      if (showSub) out.push(subTrim);
+      continue;
+    }
+    if (key === "volume") {
+      if (hasBothSubAndVol) {
+        if (!emittedPairedSubVol) {
+          emittedPairedSubVol = true;
+          out.push(...buildAutoHeaderParts(showSub, subTrim, showVol, volTrim));
+        }
+        continue;
+      }
+      if (showVol && volTrim) out.push(volTrim);
+      continue;
+    }
+    if (key === "set_global_number") {
+      if (!hideGlobalNum) {
+        const val = formatSetGlobalNumberLabel(book.set_global_number, numberFormat);
+        if (val) out.push(val);
+      }
+      continue;
+    }
+    if (key === "set_name" && mode !== "desktop") {
+      const sn = String(book.set_name || "").trim();
+      const titleStr = String(book.title || "").trim();
+      if (sn && sn !== titleStr) out.push(`סט: ${sn}`);
+      continue;
+    }
+    const val = formatDisplayFieldValue(book, key, numberFormat);
+    if (val) out.push(val);
+  }
+  return out;
+}
+
+export function formatBookDisplayParts(
+  book: DisplayFormatBookInput,
+  sameSetBooks?: Array<{
+    sub_series?: string;
+    volume?: string;
+    coverage_range?: string;
+    title?: string;
+    set_global_number?: number | null;
+  }>,
+  layout?: BookDisplayLayoutConfig | null,
+  options?: { mode?: "desktop" | "mobile_list" | "mobile_detail" }
+): FormattedBookDisplayParts {
+  const mode = options?.mode || "desktop";
+  const showVol =
+    Boolean(book.volume) &&
+    !shouldSuppressSingleVolumeLabel(book, sameSetBooks) &&
+    !isVolumeAlreadyInTitle(book.title, book.volume);
+  const volTrim = showVol && book.volume ? String(book.volume).trim() : "";
+
+  const titleNorm = normalizeCanonInput(book.title);
+  const subTrim = String(book.sub_series || "").trim();
+  const subNorm = normalizeCanonInput(subTrim);
+  const showSub = Boolean(subTrim) && (!titleNorm || subNorm !== titleNorm);
+  const hideGlobalNum = isSetGlobalNumberRedundantInAutoDisplay(book);
+
+  const setOverride = findSetDisplayOverride(layout, book.set_name);
+  if (setOverride) {
+    const numberFormat = sanitizeGlobalNumberFormat(setOverride.globalNumberFormat);
+    const sharedOpts = {
+      showVol,
+      showSub,
+      subTrim,
+      volTrim,
+      hideGlobalNum,
+      numberFormat,
+      mode,
+    };
+    return {
+      prefixParts: resolveRuleFieldGroup(book, setOverride.prefixFields || [], { ...sharedOpts, pairSubAndVol: false }),
+      headerParts: resolveRuleFieldGroup(book, setOverride.headerFields || [], { ...sharedOpts, pairSubAndVol: true }),
+      subtitleParts: resolveRuleFieldGroup(book, setOverride.subtitleFields || [], { ...sharedOpts, pairSubAndVol: false }),
+      isCustomRule: true,
+      source: "set_override",
+    };
+  }
+
+  if (layout?.global?.customized) {
+    const numberFormat = sanitizeGlobalNumberFormat(layout.global.globalNumberFormat);
+    const sharedOpts = {
+      showVol,
+      showSub,
+      subTrim,
+      volTrim,
+      hideGlobalNum,
+      numberFormat,
+      mode,
+    };
+    return {
+      prefixParts: resolveRuleFieldGroup(book, layout.global.prefixFields || [], { ...sharedOpts, pairSubAndVol: false }),
+      headerParts: resolveRuleFieldGroup(book, layout.global.headerFields || [], { ...sharedOpts, pairSubAndVol: true }),
+      subtitleParts: resolveRuleFieldGroup(book, layout.global.subtitleFields || [], { ...sharedOpts, pairSubAndVol: false }),
+      isCustomRule: true,
+      source: "global_custom",
+    };
+  }
+
+  const numberFormat = sanitizeGlobalNumberFormat(layout?.global?.globalNumberFormat);
+  const globalAutoLabel = !hideGlobalNum ? formatSetGlobalNumberLabel(book.set_global_number, numberFormat) : "";
+  const prefixParts = globalAutoLabel ? [globalAutoLabel] : [];
+  const headerParts = buildAutoHeaderParts(showSub, subTrim, showVol, volTrim);
+
+  if (mode === "mobile_list") {
+    const subtitleParts: string[] = [];
+    const sn = String(book.set_name || "").trim();
+    const titleStr = String(book.title || "").trim();
+    if (sn && sn !== titleStr) subtitleParts.push(`סט: ${sn}`);
+    if (book.coverage_range && String(book.coverage_range).trim()) subtitleParts.push(String(book.coverage_range).trim());
+    return {
+      prefixParts,
+      headerParts,
+      subtitleParts,
+      isCustomRule: false,
+      source: "auto",
+    };
+  }
+
+  if (mode === "mobile_detail") {
+    const subtitleParts: string[] = [];
+    const sn = String(book.set_name || "").trim();
+    const titleStr = String(book.title || "").trim();
+    if (sn && sn !== titleStr) subtitleParts.push(`סט: ${sn}`);
+    if (book.coverage_range && String(book.coverage_range).trim()) subtitleParts.push(String(book.coverage_range).trim());
+    if (book.edition && String(book.edition).trim()) subtitleParts.push(`מהדורה: ${String(book.edition).trim()}`);
+    if (book.pub_year && String(book.pub_year).trim()) subtitleParts.push(`שנת הוצאה: ${String(book.pub_year).trim()}`);
+    return {
+      prefixParts,
+      headerParts,
+      subtitleParts,
+      isCustomRule: false,
+      source: "auto",
+    };
+  }
+
+  const subtitleParts: string[] = [];
+  if (book.set_name && String(book.set_name).trim()) subtitleParts.push(`סט: ${String(book.set_name).trim()}`);
+  subtitleParts.push(joinCategoriesDisplay(resolveBookCategories(book), book.category) || "כללי");
+  if (book.coverage_range && String(book.coverage_range).trim()) subtitleParts.push(String(book.coverage_range).trim());
+  if (book.edition && String(book.edition).trim()) subtitleParts.push(`מהדורה: ${String(book.edition).trim()}`);
+  if (book.pub_year && String(book.pub_year).trim()) subtitleParts.push(`שנת הוצאה: ${String(book.pub_year).trim()}`);
+  if (book.format_size && String(book.format_size).trim()) subtitleParts.push(String(book.format_size).trim());
+  if (book.thickness_mm != null && Number(book.thickness_mm) > 0) subtitleParts.push(`${book.thickness_mm} מ"מ`);
+
+  return {
+    prefixParts,
+    headerParts,
+    subtitleParts,
+    isCustomRule: false,
+    source: "auto",
+  };
+}

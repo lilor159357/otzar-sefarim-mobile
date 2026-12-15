@@ -14,8 +14,6 @@ import {
   parseHebrewOrArabicNumber,
   formatHebrewGlobalNumber,
   parseGlobalNumberInput,
-  formatBookDisplayParts,
-  sanitizeBookDisplayLayoutConfig,
   cleanRabbinicTitles,
   normalizeAuthorFilterKey,
   normalizeAuthorsList,
@@ -37,8 +35,12 @@ import {
   hasAuthorHonorificOrGenericPrefix,
   hasAuthorHonorificSuffix,
   pickPreferredUnifiedAuthorLabel,
-  type BookDisplayLayoutConfig,
 } from "../../shared/torah/volumeAndCoverage.ts";
+import {
+  formatBookDisplayParts,
+  sanitizeBookDisplayLayoutConfig,
+  type BookDisplayLayoutConfig,
+} from "../../shared/torah/bookDisplayLayout.ts";
 
 export {
   formatHebrewGlobalNumber,

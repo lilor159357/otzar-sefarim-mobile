@@ -29,7 +29,7 @@ import {
   markRelayHistoryPickedUp,
   saveRelayHistoryToStorage,
 } from "./relayHistoryStore.ts";
-import { sanitizeBookDisplayLayoutConfig } from "../../shared/torah/volumeAndCoverage.ts";
+import { sanitizeBookDisplayLayoutConfig } from "../../shared/torah/bookDisplayLayout.ts";
 import { getEffectiveShelfWidthCm, parseSideWallMode } from "../../shared/torah/cabinetCapacity.ts";
 import {
   buildCabinetShelfSyncId,

@@ -13,7 +13,7 @@ export interface RoomDimensions {
   canvas_h?: number;
 }
 
-import type { BookDisplayLayoutConfig } from "../shared/torah/volumeAndCoverage.ts";
+import type { BookDisplayLayoutConfig } from "../shared/torah/bookDisplayLayout.ts";
 import type { SideWallMode } from "../shared/torah/cabinetCapacity.ts";
 import type { UnifiedShelfDoc } from "../shared/torah/shelfModel.ts";
 export type { UnifiedShelfDoc };

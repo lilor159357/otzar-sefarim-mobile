@@ -868,7 +868,9 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
               const totalVolumes = sections.reduce((sum: number, s: MobileSetSubSeriesSection) => sum + s.volumes.length, 0);
               if (totalVolumes === 0 || (totalVolumes === 1 && sections[0].volumes[0].totalCopies <= 1)) return null;
 
-              const hasMultiVolumeSubSeries = sections.some((s) => Boolean(s.subSeriesLabel) && s.volumes.length > 1);
+              const hasMultiVolumeSubSeries = sections.some(
+                (s) => Boolean(s.subSeriesLabel) && s.volumes.length > 1 && s.volumes.some((v) => v.hasExplicitVolume)
+              );
               const useFlatLayout = !hasMultiVolumeSubSeries;
 
               const renderPrimaryLabel = (grp: MobileSetVolumeGroup, isFlat: boolean, sectionVolCount: number) => {

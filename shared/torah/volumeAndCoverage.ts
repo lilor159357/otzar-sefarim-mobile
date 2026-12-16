@@ -576,7 +576,7 @@ export function compareHebrewNumericStrings(a: string, b: string): number {
   return HEBREW_NUMERIC_COLLATOR.compare(a, b);
 }
 
-function escapeRegExpCanon(s: string): string {
+export function escapeRegExpCanon(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
@@ -1474,6 +1474,8 @@ function hasExplicitVolumeNumberSuffix(vol: string): boolean {
 }
 
 const sepEndReCache = new Map<string, RegExp | null>();
+const kwNormEndReCache = new Map<string, RegExp | null>();
+const sepBareEndReCache = new Map<string, RegExp | null>();
 
 export function isVolumeAlreadyInTitle(title: string | undefined | null, volume: string | undefined | null): boolean {
   const rawTitle = String(title || "").trim().replace(/["״]/g, '"').replace(/['׳]/g, "'");
@@ -1486,20 +1488,43 @@ export function isVolumeAlreadyInTitle(title: string | undefined | null, volume:
   let sepEndRe = sepEndReCache.get(rawVol);
   if (sepEndRe === undefined) {
     try {
-      sepEndRe = new RegExp("(?:[\\-–—·/(]|^|(?:^|\\s)(?:חלק|כרך|ספר)\\s+)\\s*" + escapeRegExpCanon(rawVol) + "\\)?\\s*$");
+      sepEndRe = new RegExp("(?:[\\-–—·/(]|^|(?:^|\\s)(?:חלק|כרך|ספר|פרק)\\s+)\\s*" + escapeRegExpCanon(rawVol) + "\\)?\\s*$");
     } catch {
       sepEndRe = null;
     }
     if (sepEndReCache.size >= 2048) sepEndReCache.clear();
     sepEndReCache.set(rawVol, sepEndRe);
   }
-  if (!sepEndRe) {
-    return normTitle.endsWith(" " + normVol) || rawTitle.endsWith(rawVol);
+  if (sepEndRe && sepEndRe.test(rawTitle)) return true;
+
+  let kwNormEndRe = kwNormEndReCache.get(normVol);
+  if (kwNormEndRe === undefined) {
+    try {
+      kwNormEndRe = new RegExp("(?:^|\\s)(?:חלק|כרך|ספר|פרק)\\s+" + escapeRegExpCanon(normVol) + "$");
+    } catch {
+      kwNormEndRe = null;
+    }
+    if (kwNormEndReCache.size >= 2048) kwNormEndReCache.clear();
+    kwNormEndReCache.set(normVol, kwNormEndRe);
   }
+  if (kwNormEndRe && kwNormEndRe.test(normTitle)) return true;
+
+  let sepBareEndRe = sepBareEndReCache.get(normVol);
+  if (sepBareEndRe === undefined) {
+    try {
+      sepBareEndRe = new RegExp("[\\-–—·/(]\\s*" + escapeRegExpCanon(normVol) + "['\"]?\\)?\\s*$");
+    } catch {
+      sepBareEndRe = null;
+    }
+    if (sepBareEndReCache.size >= 2048) sepBareEndReCache.clear();
+    sepBareEndReCache.set(normVol, sepBareEndRe);
+  }
+  if (sepBareEndRe && sepBareEndRe.test(rawTitle)) return true;
+
   if (normVol.length <= 2) {
-    return sepEndRe.test(rawTitle);
+    return false;
   }
-  return normTitle.endsWith(" " + normVol) || sepEndRe.test(rawTitle);
+  return normTitle.endsWith(" " + normVol) || rawTitle.endsWith(rawVol);
 }
 
 interface SameSetMetaBook {
@@ -1765,42 +1790,6 @@ export function deriveTitleFromSetTemplate(params: TitleTemplateDerivationParams
     }
   }
 
-  const validTitles = samples
-    .map((s) => String(s.title || "").trim())
-    .filter((t) => t.length > 0 && t.startsWith(cleanSet));
-
-  if (validTitles.length > 0) {
-    let sampleSep = " · ";
-    const firstSample = validTitles[0];
-    const afterSet = firstSample.slice(cleanSet.length).trim();
-    if (afterSet.startsWith("·")) sampleSep = " · ";
-    else if (afterSet.startsWith("-") || afterSet.startsWith("–") || afterSet.startsWith("—")) sampleSep = " - ";
-    else if (afterSet.startsWith("/")) sampleSep = " / ";
-
-    if (cleanSub && cleanVol) {
-      if (firstSample.includes("(") && firstSample.includes(")") && firstSample.includes(cleanSub)) {
-        return `${cleanSet}${sampleSep}${cleanSub} (${cleanVol})`;
-      }
-      return `${cleanSet}${sampleSep}${cleanSub}${sampleSep}${cleanVol}`;
-    }
-    if (cleanSub) {
-      return `${cleanSet}${sampleSep}${cleanSub}`;
-    }
-    if (cleanVol) {
-      return `${cleanSet}${sampleSep}${cleanVol}`;
-    }
-    return cleanSet;
-  }
-
-  if (cleanSub && cleanVol) {
-    return `${cleanSet} · ${cleanSub} · ${cleanVol}`;
-  }
-  if (cleanSub) {
-    return `${cleanSet} · ${cleanSub}`;
-  }
-  if (cleanVol) {
-    return `${cleanSet} · ${cleanVol}`;
-  }
   return cleanSet;
 }
 
@@ -2503,4 +2492,130 @@ export function dedupeRedundantTitles(
   context?: { volume?: string; sub_series?: string; set_name?: string }
 ): string[] {
   return detectRedundantTitleOverlap(rawTitles, context).cleanedTitles;
+}
+
+function normalizeExtractedPartLabel(partLabel: string): string {
+  const clean = String(partLabel || "").replace(/\s+/g, " ").trim();
+  const m = clean.match(/^(חלק|כרך)\s+([א-ת]{1,3})$/);
+  if (m) {
+    const prefix = m[1];
+    const letters = m[2];
+    if (HEBREW_ORDINAL_WORDS[letters] == null) {
+      const g = hebrewGematriya(letters);
+      if (g > 0 && g <= 999 && numberToHebrewGematriya(g) === letters) {
+        const formatted = formatHebrewGlobalNumber(g);
+        if (formatted) return `${prefix} ${formatted}`;
+      }
+    }
+  }
+  const abbr = clean.match(/^(ח|כ)["״]([א-ת]{1,2})['׳]?$/);
+  if (abbr) {
+    const prefix = abbr[1] === "ח" ? "חלק" : "כרך";
+    const letters = abbr[2];
+    const g = hebrewGematriya(letters);
+    if (g > 0 && g <= 999 && numberToHebrewGematriya(g) === letters) {
+      const formatted = formatHebrewGlobalNumber(g);
+      if (formatted) return `${prefix} ${formatted}`;
+    }
+  }
+  return clean;
+}
+
+export function splitTrailingVolumeFromSubSeries(
+  subSeries: string | undefined | null,
+  volume: string | undefined | null
+): { subSeries: string; volume: string } {
+  const rawSub = String(subSeries || "").replace(/\s+/g, " ").trim();
+  const rawVol = String(volume || "").replace(/\s+/g, " ").trim();
+  if (!rawSub) return { subSeries: rawSub, volume: rawVol };
+
+  const m = rawSub.match(
+    /(?:^|[\s,\-–—·•:/]+)\(?((?:חלק|כרך)\s+(?:ראשון|הראשון|שני|השני|שלישי|השלישי|רביעי|הרביעי|חמישי|החמישי|שישי|ששי|השישי|הששי|שביעי|השביעי|שמיני|השמיני|תשיעי|התשיעי|עשירי|העשירי|[א-ת]{1,3}["״׳']?|\d{1,3}(?:\s*[-–—]\s*\d{1,3})?|[IVXivx]{1,5})|(?:ח|כ)["״][א-ת]{1,2}['׳]?)\)?\s*$/
+  );
+  if (!m || !m[1]) {
+    return { subSeries: rawSub, volume: rawVol };
+  }
+
+  const cutIdx = rawSub.length - m[0].length;
+  const cleanPrefix = rawSub.slice(0, cutIdx).replace(/[\s,\-–—·•:/(]+$/, "").trim();
+  if (cleanPrefix.length < 2) {
+    return { subSeries: rawSub, volume: rawVol };
+  }
+
+  const extractedPart = normalizeExtractedPartLabel(m[1]);
+  if (!rawVol) {
+    return { subSeries: cleanPrefix, volume: extractedPart };
+  }
+
+  const volIdx = extractPartOrVolumeIndex(rawVol);
+  const partIdx = extractPartOrVolumeIndex(extractedPart);
+  const normVolFull = normalizeCanonInput(rawVol);
+  const normPartFull = normalizeCanonInput(extractedPart);
+  const normVolBare = normalizeCanonInput(rawVol.replace(/^(?:חלק|כרך|ספר|ח["״׳']|כ["״׳'])\s*/i, ""));
+  const normPartBare = normalizeCanonInput(extractedPart.replace(/^(?:חלק|כרך|ספר|ח["״׳']|כ["״׳'])\s*/i, ""));
+
+  const overlaps =
+    (volIdx != null && partIdx != null && volIdx === partIdx) ||
+    (Boolean(normVolFull) &&
+      Boolean(normPartFull) &&
+      (normVolFull === normPartFull || (Boolean(normVolBare) && Boolean(normPartBare) && normVolBare === normPartBare)));
+
+  if (overlaps) {
+    return { subSeries: cleanPrefix, volume: extractedPart };
+  }
+  return { subSeries: rawSub, volume: rawVol };
+}
+
+export function stripOverlappingSubSeriesFromTitle(
+  title: string | undefined | null,
+  subSeries: string | undefined | null,
+  setName?: string | undefined | null
+): string {
+  const rawTitle = String(title || "").replace(/\s+/g, " ").trim();
+  const rawSub = String(subSeries || "").replace(/\s+/g, " ").trim();
+  const rawSet = String(setName || "").replace(/\s+/g, " ").trim();
+  if (!rawTitle || !rawSub) return rawTitle;
+
+  const normTitle = normalizeCanonInput(rawTitle);
+  const normSub = normalizeCanonInput(rawSub);
+  const normSet = normalizeCanonInput(rawSet);
+  if (!normTitle || !normSub) return rawTitle;
+  if (normSet && normTitle === normSet) return rawTitle;
+  if (normTitle === normSub) return rawSet || rawTitle;
+
+  const normQuotesTitle = rawTitle.replace(/["״]/g, '"').replace(/['׳]/g, "'");
+  const normQuotesSub = rawSub.replace(/["״]/g, '"').replace(/['׳]/g, "'");
+  const escSub = escapeRegExpCanon(normQuotesSub);
+  if (escSub && normSub.length >= 2) {
+    try {
+      const sepSubRe = new RegExp(
+        "(?:[\\-–—·•:/]|\\()\\s*" +
+          escSub +
+          "(?:\\)?\\s*(?:[\\-–—·•:/(\\s]+(?:(?:חלק|כרך|ספר)\\s+(?:[א-ת]{1,3}['\"]?|\\d{1,3}|[IVXivx]{1,5})|\\((?:(?:חלק|כרך|ספר)\\s+)?(?:[א-ת]{1,3}['\"]?|\\d{1,3}|[IVXivx]{1,5})\\)))?\\s*$"
+      );
+      const m = normQuotesTitle.match(sepSubRe);
+      if (m) {
+        const prefix = rawTitle
+          .slice(0, rawTitle.length - m[0].length)
+          .replace(/[\s,\-–—·•:/(]+$/, "")
+          .trim();
+        if (prefix.length >= 2) {
+          if (!normSet) return prefix;
+          const normPref = normalizeCanonInput(prefix);
+          if (normPref === normSet || normPref.startsWith(normSet) || normSet.startsWith(normPref)) {
+            return prefix;
+          }
+        }
+      }
+    } catch {}
+  }
+
+  if (normSet && normTitle.startsWith(normSet + " ")) {
+    const rest = normTitle.slice(normSet.length).trim();
+    if (rest === normSub) {
+      return rawSet;
+    }
+  }
+
+  return rawTitle;
 }

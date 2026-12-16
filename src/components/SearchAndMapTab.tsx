@@ -691,10 +691,10 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
                       className="flex min-h-[60px] w-full items-center justify-between gap-3 px-3.5 py-2.5 text-right transition-colors active:bg-[var(--otzar-surface-alt)]"
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                        <div className="leading-snug">
                           {displayParts.prefixParts.length > 0 && (
-                            <span className="text-[14px] font-normal text-[var(--otzar-text-muted)] whitespace-normal break-words tabular-nums">
-                              {displayParts.prefixParts.join(" · ")} ·
+                            <span className="text-[14px] font-normal text-[var(--otzar-text-muted)] whitespace-nowrap tabular-nums">
+                              {displayParts.prefixParts.join(" · ")} ·{" "}
                             </span>
                           )}
                           <span className="text-[15px] font-semibold text-[var(--otzar-text)] whitespace-normal break-words">
@@ -705,18 +705,18 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
                             if (extraTitles.length === 0) return null;
                             return (
                               <span className="text-xs text-[var(--otzar-text-muted)] font-normal whitespace-normal break-words">
-                                (גם: {extraTitles.join(" · ")})
+                                {" "}(גם: {extraTitles.join(" · ")})
                               </span>
                             );
                           })()}
                           {displayParts.headerParts.length > 0 && (
                             <span className="text-[14px] font-normal text-[var(--otzar-text-muted)] whitespace-normal break-words">
-                              · {displayParts.headerParts.join(" · ")}
+                              {" "}· {displayParts.headerParts.join(" · ")}
                             </span>
                           )}
                           {matchHint && (
-                            <span className="shrink-0 text-[11px] font-medium text-[var(--otzar-accent)]">
-                              {matchHint}
+                            <span className="text-[11px] font-medium text-[var(--otzar-accent)]">
+                              {" "}{matchHint}
                             </span>
                           )}
                         </div>
@@ -775,16 +775,16 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
                 const selectedAuthorsText = selectedAuthors.length >= 2 ? `מחברים (${selectedAuthors.length}): ${selectedAuthors.join(", ")}` : (selectedAuthors[0] || selectedBook.author);
                 return (
                   <div className="min-w-0">
-                    <h2 className="text-lg font-bold leading-snug text-[var(--otzar-text)] flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                    <h2 className="text-lg font-bold leading-snug text-[var(--otzar-text)]">
                       {detailParts.prefixParts.length > 0 && (
-                        <span className="text-base font-normal text-[var(--otzar-text-muted)] whitespace-normal break-words tabular-nums">
-                          {detailParts.prefixParts.join(" · ")} ·
+                        <span className="text-base font-normal text-[var(--otzar-text-muted)] whitespace-nowrap tabular-nums">
+                          {detailParts.prefixParts.join(" · ")} ·{" "}
                         </span>
                       )}
                       <span className="whitespace-normal break-words">{selectedBook.title}</span>
                       {detailParts.headerParts.length > 0 && (
                         <span className="text-base font-normal text-[var(--otzar-text-muted)] whitespace-normal break-words">
-                          · {detailParts.headerParts.join(" · ")}
+                          {" "}· {detailParts.headerParts.join(" · ")}
                         </span>
                       )}
                     </h2>

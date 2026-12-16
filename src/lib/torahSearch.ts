@@ -39,9 +39,11 @@ import {
   hasAuthorHonorificOrGenericPrefix,
   hasAuthorHonorificSuffix,
   pickPreferredUnifiedAuthorLabel,
+  shouldSuppressSingleVolumeLabel,
 } from "../../shared/torah/volumeAndCoverage.ts";
 import {
   formatBookDisplayParts,
+  isVolumeRedundantWithGlobalRange,
   sanitizeBookDisplayLayoutConfig,
   type BookDisplayLayoutConfig,
 } from "../../shared/torah/bookDisplayLayout.ts";
@@ -76,6 +78,7 @@ export {
   hasAuthorHonorificOrGenericPrefix,
   hasAuthorHonorificSuffix,
   pickPreferredUnifiedAuthorLabel,
+  isVolumeRedundantWithGlobalRange,
   type BookDisplayLayoutConfig,
 };
 
@@ -195,11 +198,12 @@ export function searchMobileBooks(books: BookDoc[], rawQuery: string): ScoredMob
   const coverageTargets = extractQueryCoverageTargets(rawQuery);
   const hasExplicitCoverageTarget = coverageTargets.some((t) => t.explicit);
   const results: ScoredMobileBook[] = [];
+  const exactBarcodeResults: ScoredMobileBook[] = [];
 
   for (const book of books) {
     const normBarcode = normalizeHebrewText(book.barcode);
     if (normBarcode === normQuery) {
-      results.push({ book, score: 1000, matchHint: "התאמת ברקוד מדויקת" });
+      exactBarcodeResults.push({ book, score: 1000, matchHint: "התאמת ברקוד מדויקת" });
       continue;
     }
     if (normBarcode.includes(normQuery)) {
@@ -364,7 +368,19 @@ export function searchMobileBooks(books: BookDoc[], rawQuery: string): ScoredMob
     }
   }
 
-  results.sort((a, b) => b.score - a.score || compareHebrewStrings(a.book.title, b.book.title));
+  if (exactBarcodeResults.length > 0) {
+    return exactBarcodeResults;
+  }
+
+  results.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    const setA = String(a.book.set_name || "").trim().toLowerCase();
+    const setB = String(b.book.set_name || "").trim().toLowerCase();
+    if (setA && setA === setB) {
+      return compareSetBooks(a.book, b.book);
+    }
+    return compareHebrewStrings(a.book.title, b.book.title);
+  });
   return results;
 }
 
@@ -393,7 +409,10 @@ export {
 };
 
 export interface MobileSetVolumeGroup {
+  groupKey: string;
   volumeLabel: string;
+  rawVolume: string;
+  hasExplicitVolume: boolean;
   subSeriesLabel: string;
   minGlobalNumber: number | null;
   minGlobalEnd: number | null;
@@ -420,17 +439,24 @@ export function groupMobileSetVolumes(
   const map = new Map<string, BookDoc[]>();
   for (const b of books) {
     const sub = String(b.sub_series || "").trim();
-    const vol = String(b.volume || "").trim() || "ללא ציון כרך";
-    const key = `${sub}\u0001${vol}`;
+    const suppress = shouldSuppressSingleVolumeLabel(b, books);
+    const rawVol = String(b.volume || "").trim();
+    const volKey = suppress ? "__single__" : rawVol;
+    const gRange = normalizeGlobalNumberRange(b.set_global_number, b.set_global_end);
+    const gnStartKey = gRange ? String(gRange.start) : "";
+    const gnEndKey = gRange?.end != null ? String(gRange.end) : "";
+    const key = `${sub}\u0001${volKey}\u0001${gnStartKey}\u0001${gnEndKey}`;
     const arr = map.get(key) || [];
     arr.push(b);
     map.set(key, arr);
   }
   const groups: MobileSetVolumeGroup[] = [];
-  for (const [, list] of map.entries()) {
+  for (const [groupKey, list] of map.entries()) {
     const sortedList = [...list].sort((a, b) => compareSetBooks(a, b, customRules));
     const rep = sortedList[0];
-    const volumeLabel = String(rep.volume || "").trim() || "ללא ציון כרך";
+    const suppress = shouldSuppressSingleVolumeLabel(rep, books);
+    const rawVolume = suppress ? "" : String(rep.volume || "").trim();
+    const hasExplicitVolume = Boolean(rawVolume);
     const subSeriesLabel = String(rep.sub_series || "").trim();
     const globalRanges = sortedList
       .map((x) => normalizeGlobalNumberRange(x.set_global_number, x.set_global_end))
@@ -440,6 +466,9 @@ export function groupMobileSetVolumes(
     const minGlobalNumber = firstRange ? firstRange.start : null;
     const minGlobalEnd = firstRange ? firstRange.end : null;
     const globalRangeLabel = formatHebrewGlobalRange(minGlobalNumber, minGlobalEnd);
+    const volumeLabel = suppress
+      ? (subSeriesLabel || (globalRangeLabel ? `כרך ${globalRangeLabel}` : String(rep.title || "").trim() || "ספר יחיד"))
+      : (rawVolume || (globalRangeLabel ? `כרך ${globalRangeLabel}` : "ללא ציון כרך"));
     const covs = Array.from(new Set(sortedList.map((x) => String(x.coverage_range || "").trim()).filter(Boolean)));
     const availableCount = sortedList.filter((x) => x.status === "available").length;
     const loanedCount = sortedList.filter((x) => x.status === "loaned").length;
@@ -452,7 +481,10 @@ export function groupMobileSetVolumes(
       )
     );
     groups.push({
+      groupKey,
       volumeLabel,
+      rawVolume,
+      hasExplicitVolume,
       subSeriesLabel,
       minGlobalNumber,
       minGlobalEnd,
@@ -469,7 +501,7 @@ export function groupMobileSetVolumes(
   groups.sort((a, b) =>
     compareSetBooks(
       {
-        volume: a.volumeLabel,
+        volume: a.rawVolume,
         sub_series: a.subSeriesLabel,
         set_global_number: a.minGlobalNumber,
         set_global_end: a.minGlobalEnd,
@@ -477,7 +509,7 @@ export function groupMobileSetVolumes(
         barcode: a.books[0]?.barcode,
       },
       {
-        volume: b.volumeLabel,
+        volume: b.rawVolume,
         sub_series: b.subSeriesLabel,
         set_global_number: b.minGlobalNumber,
         set_global_end: b.minGlobalEnd,
@@ -507,6 +539,20 @@ export function groupMobileSetBySubSeries(
     const totalBooks = vols.reduce((acc, g) => acc + g.totalCopies, 0);
     sections.push({ subSeriesLabel, volumes: vols, totalBooks });
   }
+  const getSectionMinGlobal = (sec: MobileSetSubSeriesSection): { start: number | null; end: number | null } => {
+    let best: { start: number; end: number | null } | null = null;
+    for (const v of sec.volumes) {
+      if (v.minGlobalNumber == null || v.minGlobalNumber <= 0) continue;
+      if (
+        !best ||
+        v.minGlobalNumber < best.start ||
+        (v.minGlobalNumber === best.start && (v.minGlobalEnd ?? v.minGlobalNumber) < (best.end ?? best.start))
+      ) {
+        best = { start: v.minGlobalNumber, end: v.minGlobalEnd };
+      }
+    }
+    return best ?? { start: null, end: null };
+  };
   const refineSederRank = (label: string, firstVol?: string) => {
     const r = label ? torahSubSeriesRank(label) : 999999;
     if (r >= 10000 && r <= 20000 && r % 2000 === 0 && firstVol) {
@@ -516,17 +562,26 @@ export function groupMobileSetBySubSeries(
     return r;
   };
   sections.sort((a, b) => {
-    const ra = refineSederRank(a.subSeriesLabel, a.volumes[0]?.volumeLabel);
-    const rb = refineSederRank(b.subSeriesLabel, b.volumes[0]?.volumeLabel);
+    const ga = getSectionMinGlobal(a);
+    const gb = getSectionMinGlobal(b);
+    if (ga.start != null && gb.start != null) {
+      if (ga.start !== gb.start) return ga.start - gb.start;
+      const ea = ga.end ?? ga.start;
+      const eb = gb.end ?? gb.start;
+      if (ea !== eb) return ea - eb;
+    } else if (ga.start != null && gb.start == null) {
+      return -1;
+    } else if (ga.start == null && gb.start != null) {
+      return 1;
+    }
+    const ra = refineSederRank(a.subSeriesLabel, a.volumes[0]?.rawVolume || a.volumes[0]?.volumeLabel);
+    const rb = refineSederRank(b.subSeriesLabel, b.volumes[0]?.rawVolume || b.volumes[0]?.volumeLabel);
     if (ra !== rb) return ra - rb;
-    const ga = a.volumes[0]?.minGlobalNumber ?? null;
-    const gb = b.volumes[0]?.minGlobalNumber ?? null;
-    if (ga != null && gb != null && ga !== gb) return ga - gb;
     if (!a.subSeriesLabel && b.subSeriesLabel) return 1;
     if (a.subSeriesLabel && !b.subSeriesLabel) return -1;
     const subVolCmp = torahNaturalVolumeRank(a.subSeriesLabel, customRules) - torahNaturalVolumeRank(b.subSeriesLabel, customRules);
     if (subVolCmp !== 0) return subVolCmp;
-    return a.subSeriesLabel.localeCompare(b.subSeriesLabel, "he");
+    return compareHebrewStrings(a.subSeriesLabel, b.subSeriesLabel);
   });
   return sections;
 }

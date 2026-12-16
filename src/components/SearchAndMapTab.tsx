@@ -6,6 +6,7 @@ import {
   searchMobileBooks,
   groupMobileSetBySubSeries,
   formatBookDisplayParts,
+  isVolumeRedundantWithGlobalRange,
   compareCatalogBooks,
   compareCatalogBooksByVolume,
   compareCatalogBooksByVolumeDesc,
@@ -867,119 +868,174 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
               const totalVolumes = sections.reduce((sum: number, s: MobileSetSubSeriesSection) => sum + s.volumes.length, 0);
               if (totalVolumes === 0 || (totalVolumes === 1 && sections[0].volumes[0].totalCopies <= 1)) return null;
 
+              const hasMultiVolumeSubSeries = sections.some((s) => Boolean(s.subSeriesLabel) && s.volumes.length > 1);
+              const useFlatLayout = !hasMultiVolumeSubSeries;
+
+              const renderPrimaryLabel = (grp: MobileSetVolumeGroup, isFlat: boolean, sectionVolCount: number) => {
+                const vol = grp.rawVolume.trim();
+                const gLabel = grp.globalRangeLabel.trim();
+                const volMatchesGlobal = Boolean(
+                  vol && gLabel && isVolumeRedundantWithGlobalRange(vol, grp.minGlobalNumber, grp.minGlobalEnd)
+                );
+                if (isFlat && grp.subSeriesLabel) {
+                  if (gLabel) {
+                    const showVolParen = Boolean(vol && !volMatchesGlobal && sectionVolCount > 1);
+                    return (
+                      <>
+                        <span className="text-[var(--otzar-text-muted)] font-normal tabular-nums whitespace-nowrap">
+                          {gLabel} ·{" "}
+                        </span>
+                        <span>{grp.subSeriesLabel}</span>
+                        {showVolParen && (
+                          <span className="ms-1 text-[var(--otzar-text-muted)] font-normal">({vol})</span>
+                        )}
+                      </>
+                    );
+                  }
+                  if (vol && sectionVolCount > 1) {
+                    return (
+                      <>
+                        <span>{grp.subSeriesLabel}</span>
+                        <span className="ms-1 text-[var(--otzar-text-muted)] font-normal">({vol})</span>
+                      </>
+                    );
+                  }
+                  return <span>{grp.subSeriesLabel}</span>;
+                }
+                if (vol) {
+                  if (gLabel && !volMatchesGlobal) {
+                    return (
+                      <>
+                        <span className="text-[var(--otzar-text-muted)] font-normal tabular-nums whitespace-nowrap">
+                          {gLabel} ·{" "}
+                        </span>
+                        <span>{vol}</span>
+                      </>
+                    );
+                  }
+                  return <span>{vol}</span>;
+                }
+                if (gLabel) {
+                  return <span className="tabular-nums">כרך {gLabel}</span>;
+                }
+                return <span>{grp.subSeriesLabel && sectionVolCount === 1 ? "כרך יחיד" : "ללא ציון כרך"}</span>;
+              };
+
+              const renderGroupRow = (grp: MobileSetVolumeGroup, isFlat: boolean, sectionVolCount: number) => {
+                const isExpanded = expandedVolGroup === grp.groupKey;
+                const isCurrent = grp.books.some((x) => x.sync_id === selectedBook.sync_id);
+                const statusParts = [
+                  grp.availableCount > 0 ? `${grp.availableCount} ${grp.availableCount === 1 ? "זמין" : "זמינים"}` : "",
+                  grp.loanedCount > 0 ? `${grp.loanedCount} ${grp.loanedCount === 1 ? "מושאל" : "מושאלים"}` : "",
+                  grp.otherCount > 0 ? `${grp.otherCount} עיון/אחר` : "",
+                ].filter(Boolean);
+
+                return (
+                  <div key={grp.groupKey} className="text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setExpandedVolGroup(isExpanded ? null : grp.groupKey)}
+                      className={`flex w-full items-center justify-between gap-2 px-3 py-2.5 text-right ${
+                        isCurrent ? "bg-[var(--otzar-accent-soft)]/50 font-bold" : ""
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-[var(--otzar-text)]">
+                          {renderPrimaryLabel(grp, isFlat, sectionVolCount)}
+                          {grp.coverageSummary && (
+                            <span className="ms-1 text-[11px] font-normal text-[var(--otzar-text-muted)]">
+                              {" "}({grp.coverageSummary})
+                            </span>
+                          )}
+                          {grp.totalCopies > 1 && (
+                            <span className="ms-1.5 text-[var(--otzar-accent)]">
+                              {" "}· {grp.totalCopies} עותקים ({statusParts.join(", ")})
+                            </span>
+                          )}
+                          {grp.totalCopies === 1 && (
+                            <span className="ms-1.5 font-normal text-[var(--otzar-text-muted)]">
+                              {" "}· {statusMeta(grp.books[0].status).label}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-[var(--otzar-text-muted)]">
+                          {grp.locationSummary}
+                        </div>
+                      </div>
+                      {isExpanded ? (
+                        <ChevronUp className="h-4 w-4 shrink-0" />
+                      ) : (
+                        <ChevronDown className="h-4 w-4 shrink-0" />
+                      )}
+                    </button>
+                    {isExpanded && (
+                      <div className="space-y-1 border-t border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] px-3 py-2">
+                        {grp.books.map((copy: BookDoc) => {
+                          const cst = statusMeta(copy.status);
+                          return (
+                            <div
+                              key={copy.sync_id}
+                              className="flex items-center justify-between py-1"
+                            >
+                              <span className="tabular-nums text-[var(--otzar-text)]">
+                                #{copy.barcode || "ללא ברקוד"} ·{" "}
+                                <span className={cst.textClass}>{cst.label}</span>
+                              </span>
+                              {copy.sync_id !== selectedBook.sync_id && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedBook(copy);
+                                    setExpandedVolGroup(null);
+                                    setSheetShowMap(true);
+                                  }}
+                                  className="rounded-lg bg-[var(--otzar-bg)] px-2 py-1 text-[11px] font-semibold text-[var(--otzar-accent)] border border-[var(--otzar-border-muted)]"
+                                >
+                                  הצג עותק
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              };
+
               return (
                 <div className="mt-4 space-y-2 rounded-2xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] p-3">
                   <div className="flex items-center justify-between text-xs font-bold text-[var(--otzar-text)]">
                     <span className="flex items-center gap-1.5">
                       <Layers className="h-4 w-4 text-[var(--otzar-accent)]" />
-                      כרכים נוספים בסט זה ({setBooks.length} עותקים ב-{totalVolumes} כרכים)
+                      כרכים נוספים בסט זה ({setBooks.length} {setBooks.length === 1 ? "עותק" : "עותקים"} ב-{totalVolumes} {totalVolumes === 1 ? "כרך" : "כרכים"})
                     </span>
                   </div>
-                  <div className="space-y-2">
-                    {sections.map((section: MobileSetSubSeriesSection, sIdx: number) => (
-                      <div key={section.subSeriesLabel || `sec-${sIdx}`} className="space-y-1">
-                        {section.subSeriesLabel && (
-                          <div className="px-1 text-[11px] font-bold text-[var(--otzar-accent)]">
-                            {section.subSeriesLabel}
+                  {useFlatLayout ? (
+                    <div className="divide-y divide-[var(--otzar-border-muted)] rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]">
+                      {sections.flatMap((section: MobileSetSubSeriesSection) =>
+                        section.volumes.map((grp: MobileSetVolumeGroup) => renderGroupRow(grp, true, section.volumes.length))
+                      )}
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {sections.map((section: MobileSetSubSeriesSection, sIdx: number) => (
+                        <div key={section.subSeriesLabel || `sec-${sIdx}`} className="space-y-1">
+                          {section.subSeriesLabel && (
+                            <div className="flex items-center justify-between px-1 text-[11px] font-bold text-[var(--otzar-accent)]">
+                              <span>{section.subSeriesLabel}</span>
+                              <span className="font-normal text-[var(--otzar-text-muted)] tabular-nums">
+                                {section.totalBooks} {section.totalBooks === 1 ? "עותק" : "עותקים"}
+                              </span>
+                            </div>
+                          )}
+                          <div className="divide-y divide-[var(--otzar-border-muted)] rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]">
+                            {section.volumes.map((grp: MobileSetVolumeGroup) => renderGroupRow(grp, false, section.volumes.length))}
                           </div>
-                        )}
-                        <div className="divide-y divide-[var(--otzar-border-muted)] rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]">
-                          {section.volumes.map((grp: MobileSetVolumeGroup) => {
-                            const isExpanded = expandedVolGroup === `${grp.subSeriesLabel}_${grp.volumeLabel}`;
-                            const isCurrent =
-                              (selectedBook.volume || "").trim() === grp.volumeLabel &&
-                              String(selectedBook.sub_series || "").trim() === grp.subSeriesLabel;
-                            const statusParts = [
-                              grp.availableCount > 0 ? `${grp.availableCount} זמינים` : "",
-                              grp.loanedCount > 0 ? `${grp.loanedCount} מושאלים` : "",
-                              grp.otherCount > 0 ? `${grp.otherCount} עיון/אחר` : "",
-                            ].filter(Boolean);
-
-                            return (
-                              <div key={`${grp.subSeriesLabel}_${grp.volumeLabel}`} className="text-xs">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setExpandedVolGroup(
-                                      isExpanded ? null : `${grp.subSeriesLabel}_${grp.volumeLabel}`
-                                    )
-                                  }
-                                  className={`flex w-full items-center justify-between gap-2 px-3 py-2.5 text-right ${
-                                    isCurrent ? "bg-[var(--otzar-accent-soft)]/50 font-bold" : ""
-                                  }`}
-                                >
-                                  <div className="min-w-0">
-                                    <div className="font-semibold text-[var(--otzar-text)]">
-                                      {grp.globalRangeLabel && (
-                                        <span className="ml-1 text-[11px] text-[var(--otzar-text-muted)] tabular-nums">
-                                          [{grp.globalRangeLabel}]
-                                        </span>
-                                      )}
-                                      {grp.volumeLabel}
-                                      {grp.coverageSummary && (
-                                        <span className="mr-1 text-[11px] text-[var(--otzar-text-muted)]">
-                                          ({grp.coverageSummary})
-                                        </span>
-                                      )}
-                                      {grp.totalCopies > 1 && (
-                                        <span className="mr-1.5 text-[var(--otzar-accent)]">
-                                          · {grp.totalCopies} עותקים ({statusParts.join(", ")})
-                                        </span>
-                                      )}
-                                      {grp.totalCopies === 1 && (
-                                        <span className="mr-1.5 font-normal text-[var(--otzar-text-muted)]">
-                                          · {statusMeta(grp.books[0].status).label}
-                                        </span>
-                                      )}
-                                    </div>
-                                    <div className="text-[11px] text-[var(--otzar-text-muted)]">
-                                      {grp.locationSummary}
-                                    </div>
-                                  </div>
-                                  {isExpanded ? (
-                                    <ChevronUp className="h-4 w-4 shrink-0" />
-                                  ) : (
-                                    <ChevronDown className="h-4 w-4 shrink-0" />
-                                  )}
-                                </button>
-                                {isExpanded && (
-                                  <div className="space-y-1 border-t border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] px-3 py-2">
-                                    {grp.books.map((copy: BookDoc) => {
-                                      const cst = statusMeta(copy.status);
-                                      return (
-                                        <div
-                                          key={copy.sync_id}
-                                          className="flex items-center justify-between py-1"
-                                        >
-                                          <span className="tabular-nums text-[var(--otzar-text)]">
-                                            #{copy.barcode || "ללא ברקוד"} ·{" "}
-                                            <span className={cst.textClass}>{cst.label}</span>
-                                          </span>
-                                          {copy.sync_id !== selectedBook.sync_id && (
-                                            <button
-                                              type="button"
-                                              onClick={() => {
-                                                setSelectedBook(copy);
-                                                setExpandedVolGroup(null);
-                                                setSheetShowMap(true);
-                                              }}
-                                              className="rounded-lg bg-[var(--otzar-bg)] px-2 py-1 text-[11px] font-semibold text-[var(--otzar-accent)] border border-[var(--otzar-border-muted)]"
-                                            >
-                                              הצג עותק
-                                            </button>
-                                          )}
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })}
                         </div>
-                      </div>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               );
             })()}

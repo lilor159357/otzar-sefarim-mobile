@@ -988,11 +988,19 @@ export class MobileOtzarClient {
     return relayId;
   }
 
+  public isConnected(): boolean {
+    return Boolean(this.firestore && this.snapshot.connected);
+  }
+
   public async submitBugReport(params: {
+    reportId?: string;
+    reportType?: "bug" | "idea";
     title: string;
     description: string;
     category: string;
     diagnostics: string;
+    contextText?: string;
+    screenshotBase64?: string | null;
   }): Promise<{ ok: boolean; reportId: string }> {
     if (!this.firestore) {
       throw new Error("המכשיר לא מחובר לענן Firebase כרגע.");
@@ -1000,20 +1008,67 @@ export class MobileOtzarClient {
     const randBytes = new Uint8Array(4);
     globalThis.crypto.getRandomValues(randBytes);
     const randHex = Array.from(randBytes, (b) => b.toString(16).padStart(2, "0")).join("");
-    const reportId = `mobrep_${Date.now()}_${randHex}`;
+    const reportId = params.reportId?.trim() || `mobrep_${Date.now()}_${randHex}`;
+    const rawVer = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "unknown";
+    const safeShot = params.screenshotBase64 && params.screenshotBase64.length <= 420_000
+      ? params.screenshotBase64
+      : null;
     await setDoc(doc(this.firestore, "bug_reports", reportId), {
       report_id: reportId,
+      report_type: params.reportType === "idea" ? "idea" : "bug",
       title: params.title,
       description: params.description,
       category: params.category || "סנכרון ומובייל",
       platform: "Mobile",
-      app_version: typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "1.0.10",
+      app_version: rawVer.startsWith("v") ? rawVer : `v${rawVer}`,
       diagnostics: params.diagnostics || "{}",
+      context_text: params.contextText || "",
+      screenshot_base64: safeShot,
       user_email: this.authEmail || "mobile-user",
       status: "open",
       created_at: new Date().toISOString(),
     });
     return { ok: true, reportId };
+  }
+
+  public async listRecentBugReports(maxItems = 40): Promise<Array<{
+    reportId: string;
+    reportType: "bug" | "idea";
+    title: string;
+    category: string;
+    description: string;
+    contextText: string;
+    platform: string;
+    appVersion: string;
+    screenshotBase64: string | null;
+    status: string;
+    githubIssueUrl: string | null;
+    createdAt: string;
+  }>> {
+    if (!this.firestore) return [];
+    try {
+      const q = query(collection(this.firestore, "bug_reports"), orderBy("created_at", "desc"), limit(maxItems));
+      const snap = await getDocs(q);
+      return snap.docs.map((d) => {
+        const data = d.data() || {};
+        return {
+          reportId: String(data.report_id || d.id),
+          reportType: String(data.report_type || "") === "idea" ? "idea" : "bug",
+          title: String(data.title || ""),
+          category: String(data.category || "כללי"),
+          description: String(data.description || ""),
+          contextText: String(data.context_text || ""),
+          platform: String(data.platform || "Mobile"),
+          appVersion: String(data.app_version || ""),
+          screenshotBase64: typeof data.screenshot_base64 === "string" ? data.screenshot_base64 : null,
+          status: String(data.status || "open"),
+          githubIssueUrl: typeof data.github_issue_url === "string" ? data.github_issue_url : null,
+          createdAt: String(data.created_at || ""),
+        };
+      });
+    } catch {
+      return [];
+    }
   }
 
   public async checkoutBooks(params: {

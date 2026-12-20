@@ -27,6 +27,7 @@ import {
   parseMobileQrPairingCode,
 } from "../lib/setupDecrypt.ts";
 import { BarcodeScannerModal } from "./BarcodeScannerModal.tsx";
+import { BugReportWebhookSettings } from "./BugReportWebhookSettings.tsx";
 import { useStrings } from "../lib/stringsContext.tsx";
 import {
   formatBytesHe,
@@ -876,6 +877,8 @@ export const ConnectionTab: React.FC<ConnectionTabProps> = ({
               </div>
             )}
           </section>
+
+          <BugReportWebhookSettings appVersion={installedVersion} />
         </div>
       </div>
 

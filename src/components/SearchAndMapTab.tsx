@@ -24,6 +24,7 @@ import {
   type MobileSetVolumeGroup,
 } from "../lib/torahSearch.ts";
 import { useStrings } from "../lib/stringsContext.tsx";
+import { setBugContextBarcode, setBugContextSearch } from "../lib/bugReportContext.ts";
 import { LibraryMap2D } from "./LibraryMap2D.tsx";
 import { BarcodeScannerModal } from "./BarcodeScannerModal.tsx";
 import { SearchableSelect } from "./SearchableSelect.tsx";
@@ -85,6 +86,14 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
   const [showMap, setShowMap] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [selectedBook, setSelectedBook] = useState<BookDoc | null>(null);
+
+  useEffect(() => {
+    setBugContextBarcode(selectedBook?.barcode || null);
+  }, [selectedBook]);
+
+  useEffect(() => {
+    setBugContextSearch(queryText || null);
+  }, [queryText]);
 
   useAndroidBackLayer(selectedBook !== null, BACK_PRIORITY.DIALOG_OR_MODAL, () => {
     setSelectedBook(null);

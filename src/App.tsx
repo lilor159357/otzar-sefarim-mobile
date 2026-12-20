@@ -47,6 +47,8 @@ const QuickShelfMeasureSheet = lazy(() =>
   }))
 );
 import { useStrings } from "./lib/stringsContext.tsx";
+import { setBugContextTab } from "./lib/bugReportContext.ts";
+import { flushMobileBugOutbox } from "./lib/mobileBugReportQueue.ts";
 import {
   BACK_PRIORITY,
   useAndroidBackLayer,
@@ -100,6 +102,7 @@ export function App() {
   const [updateStatusMsg, setUpdateStatusMsg] = useState<string | null>(null);
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [bugModalOpen, setBugModalOpen] = useState(false);
+  const [bugToast, setBugToast] = useState<string | null>(null);
   const [shelfAuditOpen, setShelfAuditOpen] = useState(false);
   const [quickMeasureOpen, setQuickMeasureOpen] = useState(false);
   const [, setTick] = useState(0);
@@ -347,6 +350,23 @@ export function App() {
     }
   };
 
+  useEffect(() => {
+    setBugContextTab(activeTab);
+  }, [activeTab]);
+
+  useEffect(() => {
+    const kick = () => {
+      void flushMobileBugOutbox(client).catch(() => {});
+    };
+    kick();
+    const timer = window.setInterval(kick, 60_000);
+    window.addEventListener("online", kick);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("online", kick);
+    };
+  }, [client, sync.connected]);
+
   const handleSyncNow = async () => {
     if (!connConfig) return;
     if (!sync.connected) {
@@ -565,16 +585,35 @@ export function App() {
           />
         </Suspense>
       )}
+      {bugToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed inset-x-0 bottom-20 z-[110] flex justify-center px-4 pointer-events-none"
+        >
+          <div className="rounded-xl bg-emerald-700 px-4 py-2 text-xs font-bold text-white shadow-lg">
+            {bugToast}
+          </div>
+        </div>
+      )}
       {bugModalOpen && (
         <Suspense fallback={null}>
           <BugReportModal
             open={bugModalOpen}
             onClose={() => setBugModalOpen(false)}
+            onSubmittedToast={(msg) => {
+              setBugToast(msg);
+              setTimeout(() => setBugToast(null), 3200);
+            }}
+            onQueued={() => {
+              void flushMobileBugOutbox(client).catch(() => {});
+            }}
+            loadRemoteReports={() => client.listRecentBugReports(40)}
             appVersion={installedVersion}
+            activeTab={activeTab}
             booksCount={data.books.length}
             cabinetsCount={data.cabinets.length}
             connected={sync.connected}
-            onSubmitReport={(params) => client.submitBugReport(params)}
           />
         </Suspense>
       )}

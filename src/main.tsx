@@ -3,6 +3,9 @@ import ReactDOM from "react-dom/client";
 import App from "./App.tsx";
 import { StringsProvider } from "./lib/stringsContext.tsx";
 import "./index.css";
+import { installBugReportContextCapture } from "./lib/bugReportContext.ts";
+
+installBugReportContextCapture();
 
 class MobileErrorBoundary extends React.Component<{ children: React.ReactNode }, { error: Error | null }> {
   constructor(props: { children: React.ReactNode }) {

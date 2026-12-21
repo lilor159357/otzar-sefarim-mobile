@@ -25,6 +25,12 @@ import {
 import type { StringOverrideRecord } from "../../shared/strings/engine.ts";
 import { sendRelayPhotosWithReliability } from "./relaySendReliable.ts";
 import {
+  loadLegacyItemsCache,
+  saveLegacyItemsCache,
+  type LegacyImportItemDoc,
+  type LegacyQueuedVerifyRequest,
+} from "./legacyVerifyStore.ts";
+import {
   loadRelayHistoryFromStorage,
   markRelayHistoryPickedUp,
   saveRelayHistoryToStorage,
@@ -897,6 +903,8 @@ export class MobileOtzarClient {
     titleImagesCount?: number;
     copiesCount?: number;
     shelfMeasuredAt?: string | null;
+    legacyItemId?: string | null;
+    sourceBookBarcode?: string | null;
     onPickedUp?: (relayId: string) => void;
   }): Promise<string> {
     if (!this.firestore) {
@@ -916,6 +924,8 @@ export class MobileOtzarClient {
       titleImagesCount: params.titleImagesCount,
       copiesCount: params.copiesCount,
       shelfMeasuredAt: params.shelfMeasuredAt,
+      legacyItemId: params.legacyItemId,
+      sourceBookBarcode: params.sourceBookBarcode,
       onPickedUp: params.onPickedUp,
       registerCleanup: (fn) => {
         this.unsubscribers.push(fn);
@@ -990,6 +1000,74 @@ export class MobileOtzarClient {
 
   public isConnected(): boolean {
     return Boolean(this.firestore && this.snapshot.connected);
+  }
+
+  /**
+   * Economical Delta Sync for isolated legacy_import_items (IndexedDB cached + updated_at cursor).
+   */
+  public async syncLegacyImportItemsDelta(): Promise<{ pulled: number; total: number }> {
+    if (!this.firestore) {
+      throw new Error("לא מחובר לענן Firebase כרגע.");
+    }
+    const cache = await loadLegacyItemsCache();
+    const fsClient = this.firestore;
+    const initialCursor = cache.cursor || "";
+    let maxUpdated = initialCursor;
+    let lastDoc: QueryDocumentSnapshot<DocumentData> | null = null;
+    let pulled = 0;
+    const pageSize = 250;
+
+    while (true) {
+      const constraints: QueryConstraint[] = [];
+      if (initialCursor) constraints.push(where("updated_at", ">", initialCursor));
+      constraints.push(orderBy("updated_at", "asc"));
+      if (lastDoc) constraints.push(startAfter(lastDoc));
+      constraints.push(limit(pageSize));
+      const snap = await getDocs(query(collection(fsClient, "legacy_import_items"), ...constraints));
+      if (snap.empty) break;
+      for (const d of snap.docs) {
+        const data = d.data() as LegacyImportItemDoc;
+        const id = String(data.id || d.id);
+        if (!id) continue;
+        cache.items[id] = { ...data, id };
+        pulled++;
+        const u = String(data.updated_at || "");
+        if (u && u > maxUpdated) maxUpdated = u;
+      }
+      lastDoc = snap.docs[snap.docs.length - 1];
+      if (snap.docs.length < pageSize) break;
+    }
+    const cursor = maxUpdated;
+
+    if (pulled > 0) {
+      cache.cursor = cursor;
+      cache.lastSyncAt = new Date().toISOString();
+      await saveLegacyItemsCache(cache);
+    }
+    return { pulled, total: Object.keys(cache.items).length };
+  }
+
+  public async submitLegacyVerifyRequest(req: LegacyQueuedVerifyRequest): Promise<void> {
+    if (!this.firestore) {
+      throw new Error("לא מחובר לענן Firebase כרגע.");
+    }
+    await setDoc(doc(this.firestore, "legacy_verify_requests", req.request_id), {
+      request_id: req.request_id,
+      item_id: req.item_id,
+      action: req.action,
+      ...(req.copies != null ? { copies: req.copies } : {}),
+      ...(req.cabinet_sync_id ? { cabinet_sync_id: req.cabinet_sync_id } : {}),
+      ...(req.cabinet_code ? { cabinet_code: req.cabinet_code } : {}),
+      ...(req.shelf_number != null ? { shelf_number: req.shelf_number } : {}),
+      ...(typeof req.author === "string" ? { author: req.author } : {}),
+      ...(typeof req.publisher === "string" ? { publisher: req.publisher } : {}),
+      ...(typeof req.pub_year === "string" ? { pub_year: req.pub_year } : {}),
+      ...(typeof req.title === "string" ? { title: req.title } : {}),
+      ...(typeof req.notes_append === "string" ? { notes_append: req.notes_append } : {}),
+      ...(req.apply_to_set ? { apply_to_set: true } : {}),
+      created_at: req.created_at,
+      device_id: this.deviceId,
+    });
   }
 
   public async submitBugReport(params: {

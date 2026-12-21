@@ -45,6 +45,8 @@ export interface SendRelayPhotosInput {
   titleImagesCount?: number;
   copiesCount?: number;
   shelfMeasuredAt?: string | null;
+  legacyItemId?: string | null;
+  sourceBookBarcode?: string | null;
   onPickedUp?: (relayId: string) => void;
   registerCleanup: (fn: () => void) => void;
   unregisterCleanup: (fn: () => void) => void;
@@ -282,6 +284,12 @@ export async function sendRelayPhotosWithReliability(input: SendRelayPhotosInput
       : {}),
     ...(typeof input.titleImagesCount === "number"
       ? { title_images_count: Math.max(0, Math.round(input.titleImagesCount)) }
+      : {}),
+    ...(typeof input.legacyItemId === "string" && input.legacyItemId.trim()
+      ? { legacy_item_id: input.legacyItemId.trim() }
+      : {}),
+    ...(typeof input.sourceBookBarcode === "string" && input.sourceBookBarcode.trim()
+      ? { source_book_barcode: input.sourceBookBarcode.trim() }
       : {}),
     created_at: nowIso,
     device_id: input.deviceId,

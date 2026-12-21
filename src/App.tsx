@@ -49,6 +49,7 @@ const QuickShelfMeasureSheet = lazy(() =>
 import { useStrings } from "./lib/stringsContext.tsx";
 import { setBugContextTab } from "./lib/bugReportContext.ts";
 import { flushMobileBugOutbox } from "./lib/mobileBugReportQueue.ts";
+import { flushLegacyVerifyQueue } from "./lib/legacyVerifyStore.ts";
 import {
   BACK_PRIORITY,
   useAndroidBackLayer,
@@ -357,6 +358,7 @@ export function App() {
   useEffect(() => {
     const kick = () => {
       void flushMobileBugOutbox(client).catch(() => {});
+      void flushLegacyVerifyQueue(client).catch(() => {});
     };
     kick();
     const timer = window.setInterval(kick, 60_000);
@@ -514,6 +516,8 @@ export function App() {
               onResetShelf={(params) => client.resetCabinetShelfMeasure(params)}
               onOpenShelfAudit={() => setShelfAuditOpen(true)}
               onOpenQuickMeasure={() => setQuickMeasureOpen(true)}
+              onSyncLegacyItems={() => client.syncLegacyImportItemsDelta()}
+              onSubmitLegacyVerifyRequest={(req) => client.submitLegacyVerifyRequest(req)}
             />
           )}
 

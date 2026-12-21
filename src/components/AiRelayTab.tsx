@@ -51,6 +51,8 @@ import {
 import { AiRelayShelfSelectStep } from "./relay/AiRelayShelfSelectStep.tsx";
 import { AiRelayMeasureStep } from "./relay/AiRelayMeasureStep.tsx";
 import { LockedShelfTopBar } from "./relay/LockedShelfTopBar.tsx";
+import { LegacyShelfVerifyPanel } from "./relay/LegacyShelfVerifyPanel.tsx";
+import type { LegacyImportItemDoc, LegacyQueuedVerifyRequest } from "../lib/legacyVerifyStore.ts";
 import { CopiesCountSelector } from "./relay/CopiesCountSelector.tsx";
 import { ImageCropModal } from "./relay/ImageCropModal.tsx";
 import { RelayQualitySelector } from "./relay/RelayQualitySelector.tsx";
@@ -73,6 +75,8 @@ interface AiRelayTabProps {
     titleImagesCount?: number;
     copiesCount?: number;
     shelfMeasuredAt?: string | null;
+    legacyItemId?: string | null;
+    sourceBookBarcode?: string | null;
     onPickedUp?: (relayId: string) => void;
   }) => Promise<string>;
   onMarkShelfFull?: (params: {
@@ -98,6 +102,8 @@ interface AiRelayTabProps {
     shelfType?: ShelfType;
   }) => Promise<UnifiedShelfDoc>;
   onOpenShelfAudit?: () => void;
+  onSyncLegacyItems?: () => Promise<{ pulled: number; total: number }>;
+  onSubmitLegacyVerifyRequest?: (req: LegacyQueuedVerifyRequest) => Promise<void>;
   onOpenQuickMeasure?: () => void;
 }
 
@@ -134,7 +140,11 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
   onResetShelf,
   onOpenShelfAudit,
   onOpenQuickMeasure,
+  onSyncLegacyItems,
+  onSubmitLegacyVerifyRequest,
 }) => {
+  const [relayPanelMode, setRelayPanelMode] = useState<"capture" | "verify">("capture");
+  const [legacyCaptureTarget, setLegacyCaptureTarget] = useState<LegacyImportItemDoc | null>(null);
   const initialSession = useMemo(() => loadPersistedRelaySession(), []);
 
   const [workflowStep, setWorkflowStep] = useState<RelayWorkflowStep>(initialSession.workflowStep);
@@ -658,6 +668,8 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
               presetSetName: presetSetName.trim(),
               copiesCount: safeCopies,
               shelfMeasuredAt: activeSessionMeasuredAt,
+              legacyItemId: legacyCaptureTarget?.id || null,
+              sourceBookBarcode: legacyCaptureTarget?.verified_barcodes?.[0] || null,
               onPickedUp: (pickedId) => markRelayHistoryPickedUp(pickedId),
             });
             newEntries.push({
@@ -713,6 +725,8 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
         titleImagesCount: isShelf ? shelfTitlePhotos.length : undefined,
         copiesCount: safeCopies,
         shelfMeasuredAt: activeSessionMeasuredAt,
+        legacyItemId: legacyCaptureTarget?.id || null,
+        sourceBookBarcode: legacyCaptureTarget?.verified_barcodes?.[0] || null,
         onPickedUp: (pickedId) => markRelayHistoryPickedUp(pickedId),
       });
 
@@ -732,6 +746,9 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
       };
       prependRelayHistoryItems([entry]);
       setCopiesCount(1);
+      if (legacyCaptureTarget) {
+        setLegacyCaptureTarget(null);
+      }
       if (isShelf) {
         setShelfTitlePhotos([]);
         setShelfSpinePhotos([]);
@@ -1095,6 +1112,70 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
         </div>
       )}
 
+      {onSyncLegacyItems && onSubmitLegacyVerifyRequest && (
+        <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-[var(--otzar-surface-alt)] p-1 border border-[var(--otzar-border-muted)]">
+          <button
+            type="button"
+            onClick={() => setRelayPanelMode("capture")}
+            className={`min-h-[42px] rounded-xl text-xs font-bold transition-colors ${
+              relayPanelMode === "capture"
+                ? "bg-[var(--otzar-accent)] text-white shadow-xs"
+                : "text-[var(--otzar-text-muted)]"
+            }`}
+          >
+            צילום AI
+          </button>
+          <button
+            type="button"
+            onClick={() => setRelayPanelMode("verify")}
+            className={`min-h-[42px] rounded-xl text-xs font-bold transition-colors ${
+              relayPanelMode === "verify"
+                ? "bg-[var(--otzar-accent)] text-white shadow-xs"
+                : "text-[var(--otzar-text-muted)]"
+            }`}
+          >
+            אימות מדף (אקסל)
+          </button>
+        </div>
+      )}
+
+      {relayPanelMode === "verify" && onSyncLegacyItems && onSubmitLegacyVerifyRequest ? (
+        <LegacyShelfVerifyPanel
+          cabinet={selectedCabinet}
+          shelfNumber={shelfNumber}
+          connected={connected}
+          onSyncLegacyItems={onSyncLegacyItems}
+          onSubmitLegacyVerifyRequest={onSubmitLegacyVerifyRequest}
+          onCaptureForLegacyItem={(item) => {
+            setLegacyCaptureTarget(item);
+            setCaptureMode("standard");
+            setCopiesCount(Math.max(1, item.copies || 1));
+            setRelayPanelMode("capture");
+            setFeedback({ type: "ok", text: `צילום להשלמה עבור ${item.id} · ${item.title}` });
+          }}
+          onAddUnlistedBook={() => {
+            setLegacyCaptureTarget(null);
+            setCaptureMode("standard");
+            setRelayPanelMode("capture");
+          }}
+        />
+      ) : (
+      <>
+      {legacyCaptureTarget && (
+        <div className="flex items-center justify-between gap-2 rounded-2xl border border-indigo-300 bg-indigo-50 px-3 py-2 text-xs text-indigo-950 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-100">
+          <div className="min-w-0 truncate">
+            <strong>צילום להשלמה:</strong> {legacyCaptureTarget.id} · {legacyCaptureTarget.title}
+            {legacyCaptureTarget.verified_barcodes?.[0] ? ` (ברקוד ${legacyCaptureTarget.verified_barcodes[0]})` : ""}
+          </div>
+          <button
+            type="button"
+            onClick={() => setLegacyCaptureTarget(null)}
+            className="shrink-0 rounded-lg border border-indigo-300 px-2 py-1 text-[11px] font-bold"
+          >
+            בטל
+          </button>
+        </div>
+      )}
       <RelayQualitySelector
         value={qualityProfile}
         onChange={(next) => {
@@ -1620,6 +1701,8 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
           )}
         </section>
       </div>
+      </>
+      )}
 
       <ImageCropModal
         open={Boolean(cropTarget)}

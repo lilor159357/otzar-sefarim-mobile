@@ -2,7 +2,10 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Camera,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   CloudOff,
+  Layers,
   Minus,
   Plus,
   RefreshCw,
@@ -24,6 +27,7 @@ import {
   type LegacyQueuedVerifyRequest,
   type LegacyVerifyAction,
 } from "../../lib/legacyVerifyStore.ts";
+import { groupLegacyItemsBySet, type LegacySetGroupEntry } from "../../lib/legacySetGrouping.ts";
 import { LegacyQuizDrawer } from "./LegacyQuizDrawer.tsx";
 
 interface LegacyShelfVerifyPanelProps {
@@ -33,6 +37,11 @@ interface LegacyShelfVerifyPanelProps {
   onSyncLegacyItems: () => Promise<{ pulled: number; total: number }>;
   onSubmitLegacyVerifyRequest: (req: LegacyQueuedVerifyRequest) => Promise<void>;
   onCaptureForLegacyItem: (item: LegacyImportItemDoc) => void;
+  onCaptureForLegacySet: (setGroup: {
+    set_name: string;
+    legacy_shelf: string;
+    items: LegacyImportItemDoc[];
+  }) => void;
   onAddUnlistedBook: () => void;
 }
 
@@ -49,6 +58,7 @@ export const LegacyShelfVerifyPanel: React.FC<LegacyShelfVerifyPanelProps> = ({
   onSyncLegacyItems,
   onSubmitLegacyVerifyRequest,
   onCaptureForLegacyItem,
+  onCaptureForLegacySet,
   onAddUnlistedBook,
 }) => {
   const [baseItemsMap, setBaseItemsMap] = useState<Record<string, LegacyImportItemDoc>>({});
@@ -57,6 +67,8 @@ export const LegacyShelfVerifyPanel: React.FC<LegacyShelfVerifyPanelProps> = ({
   const [statusFilter, setStatusFilter] = useState<"pending" | "missing_on_shelf" | "verified_to_books" | "all">("pending");
   const [searchQ, setSearchQ] = useState("");
   const [copiesByItem, setCopiesByItem] = useState<Record<string, number>>({});
+  const [expandedSetKeys, setExpandedSetKeys] = useState<Record<string, boolean>>({});
+  const [verifyingSetKey, setVerifyingSetKey] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [quizItem, setQuizItem] = useState<LegacyImportItemDoc | null>(null);
@@ -169,6 +181,257 @@ export const LegacyShelfVerifyPanel: React.FC<LegacyShelfVerifyPanelProps> = ({
   const getCopies = (item: LegacyImportItemDoc) =>
     copiesByItem[item.id] != null ? copiesByItem[item.id] : Math.max(1, item.copies || 1);
 
+  const groupedEntries = useMemo(() => groupLegacyItemsBySet(filteredItems), [filteredItems]);
+
+  const handleVerifySetPending = async (entry: LegacySetGroupEntry<LegacyImportItemDoc>) => {
+    const pendingItems = entry.items.filter((it) => it.verify_status === "pending");
+    if (pendingItems.length === 0) return;
+    setVerifyingSetKey(entry.key);
+    try {
+      for (const it of pendingItems) {
+        await enqueueLegacyVerifyRequest({
+          item_id: it.id,
+          action: "verify",
+          copies: getCopies(it),
+          cabinet_sync_id: cabinet.sync_id,
+          cabinet_code: cabinet.code,
+          shelf_number: shelfNumber,
+        });
+      }
+      await reloadLocal();
+      if (connected) {
+        void flushLegacyVerifyQueue({
+          isConnected: () => connected,
+          submitLegacyVerifyRequest: onSubmitLegacyVerifyRequest,
+        }).then(() => reloadLocal()).catch(() => {});
+        setFeedback(`נשמרו ונשלחו לדסקטופ ${pendingItems.length} כרכים מתוך הסט ׳${entry.set_name}׳.`);
+      } else {
+        setFeedback(`נשמרו מקומית ${pendingItems.length} כרכים מתוך הסט ׳${entry.set_name}׳ · ממתין לדסקטופ`);
+      }
+    } finally {
+      setVerifyingSetKey(null);
+    }
+  };
+
+  const renderItemCard = (item: LegacyImportItemDoc, compactInSet = false) => {
+    const eb = ENRICH_STYLE[item.enrich_status || ""];
+    const isPendingSync = pendingSyncIds.has(item.id);
+    const copies = getCopies(item);
+    const authorCands = item.candidates?.author || [];
+    const pubCands = item.candidates?.publisher || [];
+    const hasCands = authorCands.length > 0 || pubCands.length > 0;
+    const sibCount = findSetSiblings(allItems, item).length;
+
+    return (
+      <div
+        key={item.id}
+        className={`rounded-2xl border p-3.5 space-y-2.5 ${
+          compactInSet
+            ? "border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]/80"
+            : "border-[var(--otzar-border)] bg-[var(--otzar-surface)] shadow-xs"
+        }`}
+      >
+        {/* Header */}
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[var(--otzar-bg)] border border-[var(--otzar-border-muted)]">{item.id}</span>
+              {!compactInSet && (
+                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300">{item.legacy_shelf}</span>
+              )}
+              {eb && (
+                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full border ${eb.cls}`}>
+                  {eb.label}
+                </span>
+              )}
+              {isPendingSync && (
+                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
+                  נשמר מקומית · ממתין לדסקטופ
+                </span>
+              )}
+            </div>
+            <h4 className={`${compactInSet ? "text-sm" : "text-base"} font-bold text-[var(--otzar-text)] leading-snug`}>
+              {item.title || item.raw_text}
+            </h4>
+            {(item.set_name && item.set_name !== item.title || item.volume || item.set_global_number != null) && (
+              <div className="text-xs text-[var(--otzar-text-muted)] font-medium">
+                {[
+                  !compactInSet && item.set_name && item.set_name !== item.title ? `סט: ${item.set_name}` : "",
+                  item.volume ? `כרך: ${item.volume}` : "",
+                  item.set_global_number != null ? `מס׳ ${item.set_global_number}` : "",
+                ].filter(Boolean).join(" · ")}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Clickable Author / Publisher / Year block */}
+        <button
+          type="button"
+          onClick={() => setQuizItem(item)}
+          className="w-full text-right rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]/70 px-3 py-2 space-y-0.5 active:scale-[0.99]"
+        >
+          <div className="text-xs flex flex-wrap gap-x-3 gap-y-0.5">
+            <span>מחבר: <strong className="text-[var(--otzar-text)]">{item.author || "לא ידוע"}</strong></span>
+            {item.publisher && <span>הוצאה: <strong className="text-[var(--otzar-text)]">{item.publisher}</strong></span>}
+            {item.pub_year && <span>שנה: <strong className="text-[var(--otzar-text)]">{item.pub_year}</strong></span>}
+          </div>
+          <div className="text-[10px] font-bold text-[var(--otzar-accent)]">
+            לא נכון? לחץ לבחירה מהירה / עריכה / החלפה בצילום
+          </div>
+        </button>
+
+        {item.enrich_note && (
+          <p className="text-[11px] leading-relaxed text-[var(--otzar-text-muted)]">{item.enrich_note}</p>
+        )}
+
+        {/* Inline Quiz Candidate Buttons */}
+        {hasCands && item.verify_status === "pending" && (
+          <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/50 dark:border-indigo-900 dark:bg-indigo-950/25 p-2 space-y-1.5">
+            <div className="flex items-center gap-1 text-[10px] font-bold text-indigo-800 dark:text-indigo-200">
+              <Sparkles className="w-3 h-3" />
+              <span>בחירה מהירה (Quiz):</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {authorCands.map((cand) => (
+                <button
+                  key={`ia-${cand}`}
+                  type="button"
+                  onClick={() =>
+                    void dispatchAction(item, "update_fields", {
+                      author: cand,
+                      applyToSet: sibCount > 0,
+                    })
+                  }
+                  className={`min-h-[38px] rounded-xl border px-2.5 text-xs font-bold active:scale-[0.98] ${
+                    item.author === cand
+                      ? "bg-indigo-600 border-indigo-600 text-white"
+                      : "bg-white border-indigo-200 text-indigo-900 dark:bg-slate-900 dark:border-indigo-800 dark:text-indigo-200"
+                  }`}
+                >
+                  {cand}
+                </button>
+              ))}
+              {pubCands.map((cand) => (
+                <button
+                  key={`ip-${cand}`}
+                  type="button"
+                  onClick={() =>
+                    void dispatchAction(item, "update_fields", {
+                      publisher: cand,
+                      applyToSet: sibCount > 0,
+                    })
+                  }
+                  className={`min-h-[38px] rounded-xl border px-2.5 text-xs font-bold active:scale-[0.98] ${
+                    item.publisher === cand
+                      ? "bg-teal-600 border-teal-600 text-white"
+                      : "bg-white border-teal-200 text-teal-900 dark:bg-slate-900 dark:border-teal-800 dark:text-teal-200"
+                  }`}
+                >
+                  הוצאה: {cand}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setQuizItem(item)}
+                className="min-h-[38px] rounded-xl border border-[var(--otzar-border)] bg-[var(--otzar-surface)] px-2.5 text-xs font-bold"
+              >
+                אחר / צלם שער
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Verified barcodes summary */}
+        {item.verify_status === "verified_to_books" && (
+          <div className="rounded-xl bg-emerald-50 border border-emerald-200 dark:bg-emerald-950/35 dark:border-emerald-800 px-3 py-2 text-xs text-emerald-900 dark:text-emerald-200 font-semibold">
+            אומת לארון {item.cabinet_code || cabinet.code} מדף {item.shelf_number || shelfNumber}
+            {item.verified_barcodes?.length ? ` · ברקוד: ${item.verified_barcodes.join(", ")}` : ""}
+          </div>
+        )}
+
+        {/* Copies stepper + Big thumb actions */}
+        {item.verify_status !== "verified_to_books" && (
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            <span className="text-xs font-bold text-[var(--otzar-text-muted)]">עותקים לאימות:</span>
+            <div className="inline-flex items-center gap-2 rounded-xl border border-[var(--otzar-border)] bg-[var(--otzar-bg)] p-1">
+              <button
+                type="button"
+                onClick={() => setCopiesByItem((prev) => ({ ...prev, [item.id]: Math.max(1, copies - 1) }))}
+                className="w-8 h-8 rounded-lg bg-[var(--otzar-surface)] border border-[var(--otzar-border-muted)] flex items-center justify-center"
+                aria-label="הפחת עותק"
+              >
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+              <span className="w-6 text-center text-sm font-bold tabular-nums">{copies}</span>
+              <button
+                type="button"
+                onClick={() => setCopiesByItem((prev) => ({ ...prev, [item.id]: Math.min(50, copies + 1) }))}
+                className="w-8 h-8 rounded-lg bg-[var(--otzar-surface)] border border-[var(--otzar-border-muted)] flex items-center justify-center"
+                aria-label="הוסף עותק"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 gap-2 pt-0.5">
+          {item.verify_status !== "verified_to_books" ? (
+            <button
+              type="button"
+              onClick={() => void dispatchAction(item, "verify", { copies })}
+              className="min-h-[48px] rounded-2xl bg-emerald-600 text-white text-sm font-bold flex items-center justify-center gap-1.5 active:scale-[0.98]"
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              <span>נמצא</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onCaptureForLegacyItem(item)}
+              className="min-h-[48px] rounded-2xl bg-indigo-600 text-white text-xs font-bold flex items-center justify-center gap-1.5 active:scale-[0.98]"
+            >
+              <Camera className="w-4 h-4" />
+              <span>{compactInSet ? "צלם כרך" : "השלם מצילום"}</span>
+            </button>
+          )}
+
+          {item.verify_status !== "verified_to_books" && (
+            <button
+              type="button"
+              onClick={() => onCaptureForLegacyItem(item)}
+              className="min-h-[48px] rounded-2xl border border-indigo-300 bg-indigo-50 text-indigo-900 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-200 text-xs font-bold flex items-center justify-center gap-1.5 active:scale-[0.98]"
+            >
+              <Camera className="w-4 h-4" />
+              <span>{compactInSet ? "צלם כרך" : "השלם מצילום"}</span>
+            </button>
+          )}
+
+          {item.verify_status === "pending" ? (
+            <button
+              type="button"
+              onClick={() => void dispatchAction(item, "missing")}
+              className="col-span-2 min-h-[44px] rounded-2xl border border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950/35 dark:text-rose-200 text-xs font-bold flex items-center justify-center gap-1.5 active:scale-[0.98]"
+            >
+              <XCircle className="w-4 h-4" />
+              <span>לא במדף</span>
+            </button>
+          ) : item.verify_status !== "verified_to_books" ? (
+            <button
+              type="button"
+              onClick={() => void dispatchAction(item, "pending")}
+              className="col-span-2 min-h-[44px] rounded-2xl border border-[var(--otzar-border)] bg-[var(--otzar-bg)] text-xs font-bold flex items-center justify-center gap-1.5 active:scale-[0.98]"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>החזר לממתינים</span>
+            </button>
+          ) : null}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-3">
       {/* Shelf group selector & status filters */}
@@ -266,226 +529,108 @@ export const LegacyShelfVerifyPanel: React.FC<LegacyShelfVerifyPanelProps> = ({
         </div>
       ) : (
         <div className="space-y-3">
-          {filteredItems.slice(0, visibleLimit).map((item) => {
-            const eb = ENRICH_STYLE[item.enrich_status || ""];
-            const isPendingSync = pendingSyncIds.has(item.id);
-            const copies = getCopies(item);
-            const authorCands = item.candidates?.author || [];
-            const pubCands = item.candidates?.publisher || [];
-            const hasCands = authorCands.length > 0 || pubCands.length > 0;
-            const sibCount = findSetSiblings(allItems, item).length;
-
+          {groupedEntries.slice(0, visibleLimit).map((entry) => {
+            if (entry.kind === "single") {
+              return renderItemCard(entry.item);
+            }
+            const isExpanded = Boolean(expandedSetKeys[entry.key]);
+            const hasPendingSync = entry.items.some((it) => pendingSyncIds.has(it.id));
             return (
               <div
-                key={item.id}
-                className="rounded-2xl border border-[var(--otzar-border)] bg-[var(--otzar-surface)] p-3.5 shadow-xs space-y-2.5"
+                key={entry.key}
+                className="rounded-2xl border-2 border-indigo-200 dark:border-indigo-900/70 bg-[var(--otzar-surface)] p-3.5 shadow-xs space-y-2.5"
               >
-                {/* Header */}
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[var(--otzar-bg)] border border-[var(--otzar-border-muted)]">{item.id}</span>
-                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300">{item.legacy_shelf}</span>
-                      {eb && (
-                        <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full border ${eb.cls}`}>
-                          {eb.label}
-                        </span>
-                      )}
-                      {isPendingSync && (
-                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
-                          נשמר מקומית · ממתין לדסקטופ
-                        </span>
-                      )}
-                    </div>
-                    <h4 className="text-base font-bold text-[var(--otzar-text)] leading-snug">
-                      {item.title || item.raw_text}
-                    </h4>
-                    {(item.set_name && item.set_name !== item.title || item.volume || item.set_global_number != null) && (
-                      <div className="text-xs text-[var(--otzar-text-muted)] font-medium">
-                        {[
-                          item.set_name && item.set_name !== item.title ? `סט: ${item.set_name}` : "",
-                          item.volume ? `כרך: ${item.volume}` : "",
-                          item.set_global_number != null ? `מס׳ ${item.set_global_number}` : "",
-                        ].filter(Boolean).join(" · ")}
-                      </div>
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-900 dark:bg-indigo-950/60 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-800">
+                      <Layers className="w-3 h-3" />
+                      סט · {entry.items.length} כרכים
+                    </span>
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                      {entry.legacy_shelf}
+                    </span>
+                    {entry.withCandidatesCount > 0 && (
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-900 dark:bg-amber-950/50 dark:text-amber-200">
+                        {entry.withCandidatesCount} עם מועמדים
+                      </span>
+                    )}
+                    {hasPendingSync && (
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
+                        נשמר מקומית · ממתין לדסקטופ
+                      </span>
                     )}
                   </div>
+                  <h4 className="text-base font-bold text-[var(--otzar-text)] leading-snug">
+                    {entry.set_name}
+                  </h4>
+                  <div className="text-[11px] font-semibold text-[var(--otzar-text-muted)]">
+                    {entry.pendingCount} ממתינים · {entry.verifiedCount} אומתו
+                    {entry.missingCount > 0 ? ` · ${entry.missingCount} חסרים` : ""}
+                    {` · ${entry.totalCopies} עותקים`}
+                  </div>
                 </div>
 
-                {/* Clickable Author / Publisher / Year block */}
-                <button
-                  type="button"
-                  onClick={() => setQuizItem(item)}
-                  className="w-full text-right rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)]/70 px-3 py-2 space-y-0.5 active:scale-[0.99]"
-                >
-                  <div className="text-xs flex flex-wrap gap-x-3 gap-y-0.5">
-                    <span>מחבר: <strong className="text-[var(--otzar-text)]">{item.author || "לא ידוע"}</strong></span>
-                    {item.publisher && <span>הוצאה: <strong className="text-[var(--otzar-text)]">{item.publisher}</strong></span>}
-                    {item.pub_year && <span>שנה: <strong className="text-[var(--otzar-text)]">{item.pub_year}</strong></span>}
-                  </div>
-                  <div className="text-[10px] font-bold text-[var(--otzar-accent)]">
-                    לא נכון? לחץ לבחירה מהירה / עריכה / החלפה בצילום
-                  </div>
-                </button>
-
-                {item.enrich_note && (
-                  <p className="text-[11px] leading-relaxed text-[var(--otzar-text-muted)]">{item.enrich_note}</p>
-                )}
-
-                {/* Inline Quiz Candidate Buttons */}
-                {hasCands && item.verify_status === "pending" && (
-                  <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/50 dark:border-indigo-900 dark:bg-indigo-950/25 p-2 space-y-1.5">
-                    <div className="flex items-center gap-1 text-[10px] font-bold text-indigo-800 dark:text-indigo-200">
-                      <Sparkles className="w-3 h-3" />
-                      <span>בחירה מהירה (Quiz):</span>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {authorCands.map((cand) => (
-                        <button
-                          key={`ia-${cand}`}
-                          type="button"
-                          onClick={() =>
-                            void dispatchAction(item, "update_fields", {
-                              author: cand,
-                              applyToSet: sibCount > 0,
-                            })
-                          }
-                          className={`min-h-[38px] rounded-xl border px-2.5 text-xs font-bold active:scale-[0.98] ${
-                            item.author === cand
-                              ? "bg-indigo-600 border-indigo-600 text-white"
-                              : "bg-white border-indigo-200 text-indigo-900 dark:bg-slate-900 dark:border-indigo-800 dark:text-indigo-200"
-                          }`}
-                        >
-                          {cand}
-                        </button>
-                      ))}
-                      {pubCands.map((cand) => (
-                        <button
-                          key={`ip-${cand}`}
-                          type="button"
-                          onClick={() =>
-                            void dispatchAction(item, "update_fields", {
-                              publisher: cand,
-                              applyToSet: sibCount > 0,
-                            })
-                          }
-                          className={`min-h-[38px] rounded-xl border px-2.5 text-xs font-bold active:scale-[0.98] ${
-                            item.publisher === cand
-                              ? "bg-teal-600 border-teal-600 text-white"
-                              : "bg-white border-teal-200 text-teal-900 dark:bg-slate-900 dark:border-teal-800 dark:text-teal-200"
-                          }`}
-                        >
-                          הוצאה: {cand}
-                        </button>
-                      ))}
-                      <button
-                        type="button"
-                        onClick={() => setQuizItem(item)}
-                        className="min-h-[38px] rounded-xl border border-[var(--otzar-border)] bg-[var(--otzar-surface)] px-2.5 text-xs font-bold"
-                      >
-                        אחר / צלם שער
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* Verified barcodes summary */}
-                {item.verify_status === "verified_to_books" && (
-                  <div className="rounded-xl bg-emerald-50 border border-emerald-200 dark:bg-emerald-950/35 dark:border-emerald-800 px-3 py-2 text-xs text-emerald-900 dark:text-emerald-200 font-semibold">
-                    אומת לארון {item.cabinet_code || cabinet.code} מדף {item.shelf_number || shelfNumber}
-                    {item.verified_barcodes?.length ? ` · ברקוד: ${item.verified_barcodes.join(", ")}` : ""}
-                  </div>
-                )}
-
-                {/* Copies stepper + Big thumb actions */}
-                {item.verify_status !== "verified_to_books" && (
-                  <div className="flex items-center justify-between gap-2 pt-0.5">
-                    <span className="text-xs font-bold text-[var(--otzar-text-muted)]">עותקים לאימות:</span>
-                    <div className="inline-flex items-center gap-2 rounded-xl border border-[var(--otzar-border)] bg-[var(--otzar-bg)] p-1">
-                      <button
-                        type="button"
-                        onClick={() => setCopiesByItem((prev) => ({ ...prev, [item.id]: Math.max(1, copies - 1) }))}
-                        className="w-8 h-8 rounded-lg bg-[var(--otzar-surface)] border border-[var(--otzar-border-muted)] flex items-center justify-center"
-                        aria-label="הפחת עותק"
-                      >
-                        <Minus className="w-3.5 h-3.5" />
-                      </button>
-                      <span className="w-6 text-center text-sm font-bold tabular-nums">{copies}</span>
-                      <button
-                        type="button"
-                        onClick={() => setCopiesByItem((prev) => ({ ...prev, [item.id]: Math.min(50, copies + 1) }))}
-                        className="w-8 h-8 rounded-lg bg-[var(--otzar-surface)] border border-[var(--otzar-border-muted)] flex items-center justify-center"
-                        aria-label="הוסף עותק"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-2 gap-2 pt-0.5">
-                  {item.verify_status !== "verified_to_books" ? (
+                <div className="grid grid-cols-2 gap-2">
+                  {entry.pendingCount > 0 ? (
                     <button
                       type="button"
-                      onClick={() => void dispatchAction(item, "verify", { copies })}
-                      className="min-h-[48px] rounded-2xl bg-emerald-600 text-white text-sm font-bold flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                      disabled={verifyingSetKey === entry.key}
+                      onClick={() => void handleVerifySetPending(entry)}
+                      className="min-h-[46px] rounded-2xl bg-emerald-600 text-white text-xs font-bold flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-60"
                     >
                       <CheckCircle2 className="w-4 h-4" />
-                      <span>נמצא</span>
+                      <span>✅ אשר כרכים ({entry.pendingCount})</span>
                     </button>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => onCaptureForLegacyItem(item)}
-                      className="min-h-[48px] rounded-2xl bg-indigo-600 text-white text-xs font-bold flex items-center justify-center gap-1.5 active:scale-[0.98]"
-                    >
-                      <Camera className="w-4 h-4" />
-                      <span>השלם מצילום</span>
-                    </button>
+                    <div className="min-h-[46px] rounded-2xl border border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/35 dark:text-emerald-200 text-xs font-bold flex items-center justify-center gap-1.5">
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>כל הכרכים טופלו</span>
+                    </div>
                   )}
 
-                  {item.verify_status !== "verified_to_books" && (
-                    <button
-                      type="button"
-                      onClick={() => onCaptureForLegacyItem(item)}
-                      className="min-h-[48px] rounded-2xl border border-indigo-300 bg-indigo-50 text-indigo-900 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-200 text-xs font-bold flex items-center justify-center gap-1.5 active:scale-[0.98]"
-                    >
-                      <Camera className="w-4 h-4" />
-                      <span>השלם מצילום</span>
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedSetKeys((prev) => ({ ...prev, [entry.key]: !prev[entry.key] }))
+                    }
+                    className="min-h-[46px] rounded-2xl border border-[var(--otzar-border)] bg-[var(--otzar-bg)] text-xs font-bold flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                  >
+                    {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                    <span>{isExpanded ? "סגור כרכים" : "פתח כרכים"}</span>
+                  </button>
 
-                  {item.verify_status === "pending" ? (
-                    <button
-                      type="button"
-                      onClick={() => void dispatchAction(item, "missing")}
-                      className="col-span-2 min-h-[44px] rounded-2xl border border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950/35 dark:text-rose-200 text-xs font-bold flex items-center justify-center gap-1.5 active:scale-[0.98]"
-                    >
-                      <XCircle className="w-4 h-4" />
-                      <span>לא במדף</span>
-                    </button>
-                  ) : item.verify_status !== "verified_to_books" ? (
-                    <button
-                      type="button"
-                      onClick={() => void dispatchAction(item, "pending")}
-                      className="col-span-2 min-h-[44px] rounded-2xl border border-[var(--otzar-border)] bg-[var(--otzar-bg)] text-xs font-bold flex items-center justify-center gap-1.5 active:scale-[0.98]"
-                    >
-                      <RotateCcw className="w-4 h-4" />
-                      <span>החזר לממתינים</span>
-                    </button>
-                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onCaptureForLegacySet({
+                        set_name: entry.set_name,
+                        legacy_shelf: entry.legacy_shelf,
+                        items: entry.items,
+                      })
+                    }
+                    className="col-span-2 min-h-[46px] rounded-2xl bg-indigo-600 text-white text-xs font-bold flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                  >
+                    <Camera className="w-4 h-4" />
+                    <span>📷 צלם את הסט על המדף (1–3 תמונות)</span>
+                  </button>
                 </div>
+
+                {isExpanded && (
+                  <div className="pt-1 space-y-2 border-t border-[var(--otzar-border-muted)]">
+                    {entry.items.map((it) => renderItemCard(it, true))}
+                  </div>
+                )}
               </div>
             );
           })}
 
-          {filteredItems.length > visibleLimit && (
+          {groupedEntries.length > visibleLimit && (
             <button
               type="button"
               onClick={() => setVisibleLimit((v) => v + 40)}
               className="w-full min-h-[44px] rounded-2xl border border-[var(--otzar-border)] bg-[var(--otzar-surface)] text-xs font-bold"
             >
-              טען עוד ({filteredItems.length - visibleLimit} נותרו)
+              טען עוד ({groupedEntries.length - visibleLimit} נותרו)
             </button>
           )}
         </div>

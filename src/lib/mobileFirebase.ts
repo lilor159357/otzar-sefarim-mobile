@@ -904,6 +904,7 @@ export class MobileOtzarClient {
     copiesCount?: number;
     shelfMeasuredAt?: string | null;
     legacyItemId?: string | null;
+    legacySetItemIds?: string[] | null;
     sourceBookBarcode?: string | null;
     onPickedUp?: (relayId: string) => void;
   }): Promise<string> {
@@ -925,6 +926,7 @@ export class MobileOtzarClient {
       copiesCount: params.copiesCount,
       shelfMeasuredAt: params.shelfMeasuredAt,
       legacyItemId: params.legacyItemId,
+      legacySetItemIds: params.legacySetItemIds,
       sourceBookBarcode: params.sourceBookBarcode,
       onPickedUp: params.onPickedUp,
       registerCleanup: (fn) => {

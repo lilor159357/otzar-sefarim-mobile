@@ -88,6 +88,8 @@ interface LibraryMap2DProps {
   bookCountsByCabinet?: Record<string, number>;
   highlightedCabinetId?: string | null;
   highlightedCabinetCode?: string | null;
+  secondaryHighlightedCabinetId?: string | null;
+  secondaryHighlightedCabinetCode?: string | null;
   entrance?: MapEntrance;
   onSelectCabinet?: (cabinet: CabinetDoc) => void;
   roomDimensions?: RoomDimensions;
@@ -99,6 +101,8 @@ export const LibraryMap2D: React.FC<LibraryMap2DProps> = ({
   bookCountsByCabinet = {},
   highlightedCabinetId,
   highlightedCabinetCode,
+  secondaryHighlightedCabinetId,
+  secondaryHighlightedCabinetCode,
   entrance = { wall: "bottom", offset: 0.5 },
   onSelectCabinet,
   roomDimensions,
@@ -199,6 +203,12 @@ export const LibraryMap2D: React.FC<LibraryMap2DProps> = ({
           const isHighlighted =
             (highlightedCabinetId && cab.sync_id === highlightedCabinetId) ||
             (highlightedCabinetCode && cab.code === highlightedCabinetCode);
+          const isSecondary =
+            !isHighlighted &&
+            Boolean(
+              (secondaryHighlightedCabinetId && cab.sync_id === secondaryHighlightedCabinetId) ||
+              (secondaryHighlightedCabinetCode && cab.code === secondaryHighlightedCabinetCode)
+            );
           const count = bookCountsByCabinet[cab.sync_id] ?? 0;
           const cx = cab.x + cab.width / 2;
           const cy = cab.y + cab.height / 2;
@@ -230,9 +240,10 @@ export const LibraryMap2D: React.FC<LibraryMap2DProps> = ({
                 width={cab.width}
                 height={cab.height}
                 rx="9"
-                fill={isHighlighted ? "#ea580c" : "var(--otzar-bg)"}
-                stroke={isHighlighted ? "#9a3412" : "var(--otzar-accent)"}
-                strokeWidth={isHighlighted ? "2.5" : "1.8"}
+                fill={isHighlighted ? "#ea580c" : isSecondary ? "var(--otzar-accent-soft)" : "var(--otzar-bg)"}
+                stroke={isHighlighted ? "#9a3412" : isSecondary ? "#ea580c" : "var(--otzar-accent)"}
+                strokeWidth={isHighlighted ? "2.5" : isSecondary ? "2.2" : "1.8"}
+                strokeDasharray={isSecondary ? "5 3" : undefined}
               />
               <text
                 x={cx}

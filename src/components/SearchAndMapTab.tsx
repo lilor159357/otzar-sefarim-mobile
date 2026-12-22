@@ -26,6 +26,9 @@ import {
 import { useStrings } from "../lib/stringsContext.tsx";
 import { setBugContextBarcode, setBugContextSearch } from "../lib/bugReportContext.ts";
 import { LibraryMap2D } from "./LibraryMap2D.tsx";
+import { OverflowShelfWallDiagram } from "./OverflowShelfWallDiagram.tsx";
+import type { UnifiedShelfDoc } from "../../shared/torah/shelfModel.ts";
+import { normalizeOverflowConfig } from "../../shared/torah/overflowShelfGeometry.ts";
 import { BarcodeScannerModal } from "./BarcodeScannerModal.tsx";
 import { SearchableSelect } from "./SearchableSelect.tsx";
 import {
@@ -41,6 +44,7 @@ import { compareHebrewStrings } from "../../shared/torah/volumeAndCoverage.ts";
 interface SearchAndMapTabProps {
   books: BookDoc[];
   cabinets: CabinetDoc[];
+  cabinetShelves?: UnifiedShelfDoc[];
   borrowers: BorrowerDoc[];
   loans: LoanDoc[];
   meta: LibraryMetaDoc;
@@ -74,6 +78,7 @@ function statusMeta(status: string): { label: string; dotClass: string; textClas
 export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
   books,
   cabinets,
+  cabinetShelves = [],
   borrowers,
   loans,
   meta,
@@ -838,9 +843,26 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
               <div>
                 <span className="block text-xs text-[var(--otzar-text-muted)]">מיקום באוצר</span>
                 <span className="font-semibold text-[var(--otzar-text)]">
-                  {selectedBook.cabinet_code
-                    ? `ארון ${selectedBook.cabinet_code}${selectedBook.shelf_number ? ` · מדף ${selectedBook.shelf_number}` : ""}`
-                    : "לא שובץ לארון"}
+                  {(() => {
+                    if (!selectedBook.cabinet_code) return "לא שובץ לארון";
+                    const primaryCab = cabinets.find(
+                      (c) =>
+                        (selectedBook.cabinet_sync_id && c.sync_id === selectedBook.cabinet_sync_id) ||
+                        c.code === selectedBook.cabinet_code
+                    );
+                    const shRow = primaryCab && selectedBook.shelf_number
+                      ? cabinetShelves.find(
+                          (s) => !s.deleted_at && s.cabinet_sync_id === primaryCab.sync_id && s.shelf_number === selectedBook.shelf_number
+                        )
+                      : null;
+                    const ov = normalizeOverflowConfig(shRow);
+                    const nbCab = ov ? cabinets.find((c) => c.sync_id === ov.overflow_cabinet_sync_id) : null;
+                    if (ov && nbCab) {
+                      const lbl = ov.shelf_display_label ? ` (${ov.shelf_display_label})` : "";
+                      return `ארון ${selectedBook.cabinet_code} (גולש מעל ${nbCab.code}) · מדף ${selectedBook.shelf_number}${lbl}`;
+                    }
+                    return `ארון ${selectedBook.cabinet_code}${selectedBook.shelf_number ? ` · מדף ${selectedBook.shelf_number}` : ""}`;
+                  })()}
                 </span>
               </div>
               <div>
@@ -1051,34 +1073,65 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
               );
             })()}
 
-            {/* Embedded 2D Map Highlight */}
-            {(selectedBook.cabinet_sync_id || selectedBook.cabinet_code) && cabinets.length > 0 && (
-              <div className="mt-4 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--otzar-text-muted)]">
-                    <MapPin className="h-4 w-4 text-[var(--otzar-accent)]" />
-                    מיקום במפת הספרייה
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setSheetShowMap((v) => !v)}
-                    className="text-xs font-semibold text-[var(--otzar-accent)]"
-                  >
-                    {sheetShowMap ? "הסתר מפה" : "הצג מפה"}
-                  </button>
+            {/* Embedded 2D Map Highlight + Overflow Wall Diagram */}
+            {(selectedBook.cabinet_sync_id || selectedBook.cabinet_code) && cabinets.length > 0 && (() => {
+              const primaryCab = cabinets.find(
+                (c) =>
+                  (selectedBook.cabinet_sync_id && c.sync_id === selectedBook.cabinet_sync_id) ||
+                  c.code === selectedBook.cabinet_code
+              );
+              const shRow = primaryCab && selectedBook.shelf_number
+                ? cabinetShelves.find(
+                    (s) => !s.deleted_at && s.cabinet_sync_id === primaryCab.sync_id && s.shelf_number === selectedBook.shelf_number
+                  )
+                : null;
+              const ovCfg = normalizeOverflowConfig(shRow);
+              const nbCab = ovCfg ? cabinets.find((c) => c.sync_id === ovCfg.overflow_cabinet_sync_id) : null;
+              return (
+                <div className="mt-4 space-y-2">
+                  {primaryCab && ovCfg && nbCab && selectedBook.shelf_number != null && (
+                    <OverflowShelfWallDiagram
+                      primaryCode={primaryCab.code}
+                      primaryWidthCm={primaryCab.width_cm}
+                      primaryShelvesCount={primaryCab.shelves_count || 5}
+                      neighborCode={nbCab.code}
+                      neighborWidthCm={nbCab.width_cm}
+                      neighborShelvesCount={nbCab.shelves_count || 5}
+                      shelfNumber={selectedBook.shelf_number}
+                      overflow={ovCfg}
+                      compact
+                    />
+                  )}
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--otzar-text-muted)]">
+                      <MapPin className="h-4 w-4 text-[var(--otzar-accent)]" />
+                      {ovCfg && nbCab
+                        ? `ראשי: ארון ${selectedBook.cabinet_code} · גולש מעל: ארון ${nbCab.code}`
+                        : "מיקום במפת הספרייה"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSheetShowMap((v) => !v)}
+                      className="text-xs font-semibold text-[var(--otzar-accent)]"
+                    >
+                      {sheetShowMap ? "הסתר מפה" : "הצג מפה"}
+                    </button>
+                  </div>
+                  {sheetShowMap && (
+                    <LibraryMap2D
+                      cabinets={cabinets}
+                      bookCountsByCabinet={bookCountsByCabinet}
+                      highlightedCabinetId={selectedBook.cabinet_sync_id}
+                      highlightedCabinetCode={selectedBook.cabinet_code}
+                      secondaryHighlightedCabinetId={nbCab?.sync_id ?? null}
+                      secondaryHighlightedCabinetCode={nbCab?.code ?? null}
+                      entrance={meta.map_entrance}
+                      compact
+                    />
+                  )}
                 </div>
-                {sheetShowMap && (
-                  <LibraryMap2D
-                    cabinets={cabinets}
-                    bookCountsByCabinet={bookCountsByCabinet}
-                    highlightedCabinetId={selectedBook.cabinet_sync_id}
-                    highlightedCabinetCode={selectedBook.cabinet_code}
-                    entrance={meta.map_entrance}
-                    compact
-                  />
-                )}
-              </div>
-            )}
+              );
+            })()}
 
             {/* Primary Action */}
             <div className="mt-5 flex gap-2">

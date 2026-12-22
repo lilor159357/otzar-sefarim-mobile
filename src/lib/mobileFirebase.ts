@@ -43,6 +43,7 @@ import {
 } from "./relayHistoryStore.ts";
 import { sanitizeBookDisplayLayoutConfig } from "../../shared/torah/bookDisplayLayout.ts";
 import { getEffectiveShelfWidthCm, parseSideWallMode } from "../../shared/torah/cabinetCapacity.ts";
+import { parseOverflowSide } from "../../shared/torah/overflowShelfGeometry.ts";
 import {
   buildCabinetShelfSyncId,
   buildMarkShelfFullMeasureParams,
@@ -556,6 +557,28 @@ export class MobileOtzarClient {
         : hasRemoteExpected && nextExpectedCount == null
         ? null
         : existing?.expected_book_counted_at ?? null;
+      const hasOvCab = Object.prototype.hasOwnProperty.call(raw, "overflow_cabinet_sync_id");
+      const nextOvCab = hasOvCab
+        ? raw.overflow_cabinet_sync_id ? String(raw.overflow_cabinet_sync_id).trim() || null : null
+        : existing?.overflow_cabinet_sync_id ?? null;
+      const hasOvSide = Object.prototype.hasOwnProperty.call(raw, "overflow_side");
+      const nextOvSide = hasOvSide
+        ? parseOverflowSide(raw.overflow_side)
+        : hasOvCab && !nextOvCab ? null : existing?.overflow_side ?? null;
+      const hasOvW = Object.prototype.hasOwnProperty.call(raw, "overflow_width_cm");
+      const nextOvW = hasOvW
+        ? raw.overflow_width_cm != null && raw.overflow_width_cm !== "" && Number.isFinite(Number(raw.overflow_width_cm))
+          ? Number(raw.overflow_width_cm) : null
+        : hasOvCab && !nextOvCab ? null : existing?.overflow_width_cm ?? null;
+      const hasOvOff = Object.prototype.hasOwnProperty.call(raw, "overflow_offset_cm");
+      const nextOvOff = hasOvOff
+        ? raw.overflow_offset_cm != null && raw.overflow_offset_cm !== "" && Number.isFinite(Number(raw.overflow_offset_cm))
+          ? Number(raw.overflow_offset_cm) : null
+        : hasOvCab && !nextOvCab ? null : existing?.overflow_offset_cm ?? null;
+      const hasOvLabel = Object.prototype.hasOwnProperty.call(raw, "shelf_display_label");
+      const nextOvLabel = hasOvLabel
+        ? raw.shelf_display_label != null ? String(raw.shelf_display_label).trim() || null : null
+        : hasOvCab && !nextOvCab ? null : existing?.shelf_display_label ?? null;
       this.bumpEntityVersion("cabinet_shelf");
       this.cache.cabinet_shelves[syncId] = {
         sync_id: syncId,
@@ -569,6 +592,11 @@ export class MobileOtzarClient {
         measured_at: raw.measured_at ? String(raw.measured_at) : null,
         expected_book_count: nextExpectedCount,
         expected_book_counted_at: nextExpectedCountedAt,
+        overflow_cabinet_sync_id: nextOvCab,
+        overflow_side: nextOvSide,
+        overflow_width_cm: nextOvW,
+        overflow_offset_cm: nextOvOff,
+        shelf_display_label: nextOvLabel,
         updated_at: updatedAt,
         deleted_at: deletedAt,
       };
@@ -1344,6 +1372,13 @@ export class MobileOtzarClient {
       payload.expected_book_count = existing.expected_book_count;
       payload.expected_book_counted_at = existing.expected_book_counted_at ?? null;
     }
+    if (existing && existing.overflow_cabinet_sync_id) {
+      payload.overflow_cabinet_sync_id = existing.overflow_cabinet_sync_id;
+      payload.overflow_side = existing.overflow_side ?? null;
+      payload.overflow_width_cm = existing.overflow_width_cm ?? null;
+      payload.overflow_offset_cm = existing.overflow_offset_cm ?? null;
+      payload.shelf_display_label = existing.shelf_display_label ?? null;
+    }
 
     await setDoc(
       doc(this.firestore, "cabinet_shelves", payload.sync_id),
@@ -1453,6 +1488,13 @@ export class MobileOtzarClient {
       payload.expected_book_count = existing.expected_book_count;
       payload.expected_book_counted_at = existing.expected_book_counted_at ?? null;
     }
+    if (existing && existing.overflow_cabinet_sync_id) {
+      payload.overflow_cabinet_sync_id = existing.overflow_cabinet_sync_id;
+      payload.overflow_side = existing.overflow_side ?? null;
+      payload.overflow_width_cm = existing.overflow_width_cm ?? null;
+      payload.overflow_offset_cm = existing.overflow_offset_cm ?? null;
+      payload.shelf_display_label = existing.shelf_display_label ?? null;
+    }
 
     await setDoc(
       doc(this.firestore, "cabinet_shelves", payload.sync_id),
@@ -1508,6 +1550,11 @@ export class MobileOtzarClient {
       measured_at: existing?.measured_at ?? null,
       expected_book_count: normalizedCount,
       expected_book_counted_at: countedAt,
+      overflow_cabinet_sync_id: existing?.overflow_cabinet_sync_id ?? null,
+      overflow_side: existing?.overflow_side ?? null,
+      overflow_width_cm: existing?.overflow_width_cm ?? null,
+      overflow_offset_cm: existing?.overflow_offset_cm ?? null,
+      shelf_display_label: existing?.shelf_display_label ?? null,
       updated_at: nowIso,
       deleted_at: null,
     };

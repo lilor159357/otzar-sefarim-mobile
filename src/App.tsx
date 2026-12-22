@@ -478,6 +478,7 @@ export function App() {
             <SearchAndMapTab
               books={data.books}
               cabinets={data.cabinets}
+              cabinetShelves={data.cabinetShelves}
               borrowers={data.borrowers}
               loans={data.loans}
               meta={data.meta}

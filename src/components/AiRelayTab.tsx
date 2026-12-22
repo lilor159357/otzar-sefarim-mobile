@@ -95,6 +95,12 @@ interface AiRelayTabProps {
     directStandingCm?: number | null;
     lyingCm: number;
   }) => Promise<UnifiedShelfDoc>;
+  onSaveExpectedCount?: (params: {
+    cabinetSyncId: string;
+    cabinetCode?: string;
+    shelfNumber: number;
+    expectedBookCount: number | null;
+  }) => Promise<{ shelf: UnifiedShelfDoc; savedOffline: boolean }>;
   onResetShelf: (params: {
     cabinetSyncId: string;
     cabinetCode?: string;
@@ -138,6 +144,7 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
   onSendRelay,
   onMarkShelfFull,
   onSaveShelf,
+  onSaveExpectedCount,
   onResetShelf,
   onOpenShelfAudit,
   onOpenQuickMeasure,
@@ -145,6 +152,7 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
   onSubmitLegacyVerifyRequest,
 }) => {
   const [relayPanelMode, setRelayPanelMode] = useState<"capture" | "verify">("capture");
+  const [dirtyCountShelfKey, setDirtyCountShelfKey] = useState<string | null>(null);
   const [legacyCaptureTarget, setLegacyCaptureTarget] = useState<LegacyImportItemDoc | null>(null);
   const [legacySetCaptureTarget, setLegacySetCaptureTarget] = useState<{
     set_name: string;
@@ -753,6 +761,9 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
         shelfMeasuredAt: activeSessionMeasuredAt,
       };
       prependRelayHistoryItems([entry]);
+      if (selectedCabinet?.sync_id) {
+        setDirtyCountShelfKey(`${selectedCabinet.sync_id}__${targetShelf}`);
+      }
       setCopiesCount(1);
       if (legacyCaptureTarget) {
         setLegacyCaptureTarget(null);
@@ -1034,6 +1045,21 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
         unsentPhotoCount={unsentPhotoCount}
         staleAdditionsCount={activeShelfStaleAdditionsCount}
         connected={connected}
+        hasActivityWithoutCount={dirtyCountShelfKey === `${selectedCabinet.sync_id}__${shelfNumber}`}
+        onSaveExpectedCount={
+          onSaveExpectedCount
+            ? async (expectedBookCount) => {
+                const res = await onSaveExpectedCount({
+                  cabinetSyncId: selectedCabinet.sync_id,
+                  cabinetCode: selectedCabinet.code,
+                  shelfNumber,
+                  expectedBookCount,
+                });
+                setDirtyCountShelfKey(null);
+                return { savedOffline: res.savedOffline };
+              }
+            : undefined
+        }
         onMarkShelfFull={
           onMarkShelfFull
             ? async () => {
@@ -1060,6 +1086,7 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
         onClearUnsentPhotos={clearUnsentPhotos}
         onFinishOrChangeShelf={() => {
           clearSessionMeasured();
+          setDirtyCountShelfKey(null);
           setEditMeasureFromCapture(false);
           setFeedback(null);
           setWorkflowStep("select-shelf");
@@ -1067,6 +1094,7 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
         onNextShelf={() => {
           const target = computeNextShelfTarget(shelfNumber, selectedCabinet.shelves_count);
           clearSessionMeasured();
+          setDirtyCountShelfKey(null);
           setEditMeasureFromCapture(false);
           if (target.reachedCabinetEnd) {
             setShelfNumber(1);
@@ -1157,6 +1185,11 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
           connected={connected}
           onSyncLegacyItems={onSyncLegacyItems}
           onSubmitLegacyVerifyRequest={onSubmitLegacyVerifyRequest}
+          onItemVerifiedOnShelf={() => {
+            if (selectedCabinet?.sync_id) {
+              setDirtyCountShelfKey(`${selectedCabinet.sync_id}__${shelfNumber}`);
+            }
+          }}
           onCaptureForLegacyItem={(item) => {
             setLegacySetCaptureTarget(null);
             setLegacyCaptureTarget(item);

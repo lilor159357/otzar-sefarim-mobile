@@ -25,6 +25,12 @@ import {
 import type { StringOverrideRecord } from "../../shared/strings/engine.ts";
 import { sendRelayPhotosWithReliability } from "./relaySendReliable.ts";
 import {
+  enqueuePendingExpectedCount,
+  flushPendingExpectedCounts,
+  hasPendingExpectedCount,
+  removePendingExpectedCount,
+} from "./expectedShelfCountQueue.ts";
+import {
   loadLegacyItemsCache,
   saveLegacyItemsCache,
   type LegacyImportItemDoc,
@@ -529,6 +535,27 @@ export class MobileOtzarClient {
       if (!this.cache.cabinet_shelves) this.cache.cabinet_shelves = {};
       const existing = this.cache.cabinet_shelves[syncId];
       if (existing && String(existing.updated_at || "") > updatedAt) return;
+      const keepLocalPendingCount = hasPendingExpectedCount(syncId);
+      const hasRemoteExpected = Object.prototype.hasOwnProperty.call(raw, "expected_book_count");
+      const nextExpectedCount = keepLocalPendingCount
+        ? existing?.expected_book_count ?? null
+        : hasRemoteExpected
+        ? raw.expected_book_count == null || raw.expected_book_count === ""
+          ? null
+          : Number.isFinite(Number(raw.expected_book_count))
+          ? Math.max(0, Math.min(500, Math.round(Number(raw.expected_book_count))))
+          : null
+        : existing?.expected_book_count ?? null;
+      const hasRemoteCountedAt = Object.prototype.hasOwnProperty.call(raw, "expected_book_counted_at");
+      const nextExpectedCountedAt = keepLocalPendingCount
+        ? existing?.expected_book_counted_at ?? null
+        : hasRemoteCountedAt
+        ? raw.expected_book_counted_at
+          ? String(raw.expected_book_counted_at)
+          : null
+        : hasRemoteExpected && nextExpectedCount == null
+        ? null
+        : existing?.expected_book_counted_at ?? null;
       this.bumpEntityVersion("cabinet_shelf");
       this.cache.cabinet_shelves[syncId] = {
         sync_id: syncId,
@@ -540,6 +567,8 @@ export class MobileOtzarClient {
         standing_cm: Math.max(0, Number(raw.standing_cm ?? existing?.standing_cm ?? 0) || 0),
         lying_cm: Math.max(0, Number(raw.lying_cm ?? existing?.lying_cm ?? 0) || 0),
         measured_at: raw.measured_at ? String(raw.measured_at) : null,
+        expected_book_count: nextExpectedCount,
+        expected_book_counted_at: nextExpectedCountedAt,
         updated_at: updatedAt,
         deleted_at: deletedAt,
       };
@@ -624,10 +653,32 @@ export class MobileOtzarClient {
     };
   }
 
+  private async flushQueuedExpectedCounts(): Promise<void> {
+    if (!this.firestore) return;
+    const fsClient = this.firestore;
+    await flushPendingExpectedCounts(async (item) => {
+      await setDoc(
+        doc(fsClient, "cabinet_shelves", item.sync_id),
+        {
+          sync_id: item.sync_id,
+          cabinet_sync_id: item.cabinet_sync_id,
+          cabinet_code: item.cabinet_code,
+          shelf_number: item.shelf_number,
+          expected_book_count: item.expected_book_count,
+          expected_book_counted_at: item.expected_book_counted_at,
+          updated_at: item.updated_at,
+          source_device: this.deviceId,
+        },
+        { merge: true }
+      );
+    });
+  }
+
   private async pullAllDeltas(options?: { fullReconcile?: boolean }): Promise<void> {
     await this.ensureCacheHydrated();
     if (!this.firestore) return;
     const fsClient = this.firestore;
+    await this.flushQueuedExpectedCounts().catch(() => {});
 
     let metaChanged = false;
     try {
@@ -1289,6 +1340,10 @@ export class MobileOtzarClient {
       lyingCm: params.lyingCm,
     });
     payload.sync_id = existing?.sync_id || buildCabinetShelfSyncId(params.cabinetSyncId, shelfNum);
+    if (existing && existing.expected_book_count !== undefined) {
+      payload.expected_book_count = existing.expected_book_count;
+      payload.expected_book_counted_at = existing.expected_book_counted_at ?? null;
+    }
 
     await setDoc(
       doc(this.firestore, "cabinet_shelves", payload.sync_id),
@@ -1394,6 +1449,10 @@ export class MobileOtzarClient {
       shelfType: params.shelfType ?? existing?.shelf_type,
     });
     payload.sync_id = existing?.sync_id || buildCabinetShelfSyncId(params.cabinetSyncId, shelfNum);
+    if (existing && existing.expected_book_count !== undefined) {
+      payload.expected_book_count = existing.expected_book_count;
+      payload.expected_book_counted_at = existing.expected_book_counted_at ?? null;
+    }
 
     await setDoc(
       doc(this.firestore, "cabinet_shelves", payload.sync_id),
@@ -1410,5 +1469,86 @@ export class MobileOtzarClient {
     saveMobileCache(this.cache);
     this.onChange();
     return payload;
+  }
+
+  public async saveCabinetShelfExpectedCount(params: {
+    cabinetSyncId: string;
+    cabinetCode?: string;
+    shelfNumber: number;
+    expectedBookCount: number | null;
+  }): Promise<{ shelf: UnifiedShelfDoc; savedOffline: boolean }> {
+    await this.ensureCacheHydrated();
+    if (!this.cache.cabinet_shelves) this.cache.cabinet_shelves = {};
+
+    const shelfNum = normalizeShelfNumber(params.shelfNumber);
+    const existing = Object.values(this.cache.cabinet_shelves).find(
+      (s) => !s.deleted_at && s.cabinet_sync_id === params.cabinetSyncId && s.shelf_number === shelfNum
+    );
+    const cab = this.cache.cabinets[params.cabinetSyncId];
+    const syncId = existing?.sync_id || buildCabinetShelfSyncId(params.cabinetSyncId, shelfNum);
+    const nowIso = new Date().toISOString();
+    const normalizedCount =
+      params.expectedBookCount == null
+        ? null
+        : Math.max(0, Math.min(500, Math.round(Number(params.expectedBookCount))));
+    const countedAt = normalizedCount == null ? null : nowIso;
+    const fallbackWidth = existing && Number(existing.width_cm) > 0 ? Number(existing.width_cm) : 116;
+    const shelfType: ShelfType =
+      existing?.shelf_type ?? (shelfNum > (Number(cab?.shelves_count) || 5) ? "overflow" : "standard");
+
+    const updated: UnifiedShelfDoc = {
+      sync_id: syncId,
+      cabinet_sync_id: params.cabinetSyncId,
+      cabinet_code: params.cabinetCode || existing?.cabinet_code || cab?.code,
+      shelf_number: shelfNum,
+      shelf_type: shelfType,
+      width_cm: fallbackWidth,
+      standing_cm: existing ? Math.max(0, Number(existing.standing_cm) || 0) : 0,
+      lying_cm: existing ? Math.max(0, Number(existing.lying_cm) || 0) : 0,
+      measured_at: existing?.measured_at ?? null,
+      expected_book_count: normalizedCount,
+      expected_book_counted_at: countedAt,
+      updated_at: nowIso,
+      deleted_at: null,
+    };
+
+    // Save locally immediately so it works smoothly even without reception near the cabinet
+    this.bumpEntityVersion("cabinet_shelf");
+    this.cache.cabinet_shelves[syncId] = updated;
+    saveMobileCache(this.cache);
+    this.onChange();
+
+    const queueItem = {
+      sync_id: syncId,
+      cabinet_sync_id: params.cabinetSyncId,
+      cabinet_code: String(updated.cabinet_code || ""),
+      shelf_number: shelfNum,
+      expected_book_count: normalizedCount,
+      expected_book_counted_at: countedAt,
+      updated_at: nowIso,
+    };
+
+    if (!this.firestore || (typeof navigator !== "undefined" && navigator.onLine === false)) {
+      enqueuePendingExpectedCount(queueItem);
+      return { shelf: updated, savedOffline: true };
+    }
+
+    try {
+      await setDoc(
+        doc(this.firestore, "cabinet_shelves", syncId),
+        {
+          ...updated,
+          source_device: this.deviceId,
+        },
+        { merge: true }
+      );
+      removePendingExpectedCount(syncId);
+      this.cache.lastSyncAt = nowIso;
+      saveMobileCache(this.cache);
+      return { shelf: updated, savedOffline: false };
+    } catch {
+      enqueuePendingExpectedCount(queueItem);
+      return { shelf: updated, savedOffline: true };
+    }
   }
 }

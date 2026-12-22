@@ -513,6 +513,7 @@ export function App() {
               onSendRelay={(params) => client.sendRelayPhotos(params)}
               onMarkShelfFull={(params) => client.markCabinetShelfFull(params)}
               onSaveShelf={(params) => client.saveCabinetShelfMeasure(params)}
+              onSaveExpectedCount={(params) => client.saveCabinetShelfExpectedCount(params)}
               onResetShelf={(params) => client.resetCabinetShelfMeasure(params)}
               onOpenShelfAudit={() => setShelfAuditOpen(true)}
               onOpenQuickMeasure={() => setQuickMeasureOpen(true)}

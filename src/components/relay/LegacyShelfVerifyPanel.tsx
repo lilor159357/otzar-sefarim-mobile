@@ -43,6 +43,7 @@ interface LegacyShelfVerifyPanelProps {
     items: LegacyImportItemDoc[];
   }) => void;
   onAddUnlistedBook: () => void;
+  onItemVerifiedOnShelf?: () => void;
 }
 
 const ENRICH_STYLE: Record<string, { label: string; cls: string }> = {
@@ -60,6 +61,7 @@ export const LegacyShelfVerifyPanel: React.FC<LegacyShelfVerifyPanelProps> = ({
   onCaptureForLegacyItem,
   onCaptureForLegacySet,
   onAddUnlistedBook,
+  onItemVerifiedOnShelf,
 }) => {
   const [baseItemsMap, setBaseItemsMap] = useState<Record<string, LegacyImportItemDoc>>({});
   const [queue, setQueue] = useState<LegacyQueuedVerifyRequest[]>([]);
@@ -158,6 +160,9 @@ export const LegacyShelfVerifyPanel: React.FC<LegacyShelfVerifyPanelProps> = ({
       apply_to_set: extra?.applyToSet,
     });
     await reloadLocal();
+    if (action === "verify") {
+      onItemVerifiedOnShelf?.();
+    }
 
     if (connected) {
       void flushLegacyVerifyQueue({
@@ -199,6 +204,7 @@ export const LegacyShelfVerifyPanel: React.FC<LegacyShelfVerifyPanelProps> = ({
         });
       }
       await reloadLocal();
+      onItemVerifiedOnShelf?.();
       if (connected) {
         void flushLegacyVerifyQueue({
           isConnected: () => connected,

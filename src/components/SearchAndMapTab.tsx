@@ -1090,17 +1090,25 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
               return (
                 <div className="mt-4 space-y-2">
                   {primaryCab && ovCfg && nbCab && selectedBook.shelf_number != null && (
-                    <OverflowShelfWallDiagram
-                      primaryCode={primaryCab.code}
-                      primaryWidthCm={primaryCab.width_cm}
-                      primaryShelvesCount={primaryCab.shelves_count || 5}
-                      neighborCode={nbCab.code}
-                      neighborWidthCm={nbCab.width_cm}
-                      neighborShelvesCount={nbCab.shelves_count || 5}
-                      shelfNumber={selectedBook.shelf_number}
-                      overflow={ovCfg}
-                      compact
-                    />
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--otzar-text)]">
+                        <Layers className="h-4 w-4 text-[var(--otzar-accent)]" />
+                        <span>
+                          תרשים מדפים בארון {primaryCab.code} (גולש מעל {nbCab.code})
+                        </span>
+                      </div>
+                      <OverflowShelfWallDiagram
+                        primaryCode={primaryCab.code}
+                        primaryWidthCm={primaryCab.width_cm}
+                        primaryShelvesCount={primaryCab.shelves_count || 5}
+                        neighborCode={nbCab.code}
+                        neighborWidthCm={nbCab.width_cm}
+                        neighborShelvesCount={nbCab.shelves_count || 5}
+                        shelfNumber={selectedBook.shelf_number}
+                        overflow={ovCfg}
+                        compact
+                      />
+                    </div>
                   )}
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--otzar-text-muted)]">

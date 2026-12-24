@@ -1,4 +1,5 @@
 import { idbGet, idbRemove, idbSet } from "./indexedDbStorage.ts";
+import { sanitizeCategoryTaxonomy } from "../../shared/torah/categoryTaxonomy.ts";
 import { deleteApp, initializeApp, type FirebaseApp } from "firebase/app";
 import { getAuth, signInWithEmailAndPassword } from "firebase/auth";
 import {
@@ -731,6 +732,9 @@ export class MobileOtzarClient {
           book_display_layout: m.book_display_layout
             ? sanitizeBookDisplayLayoutConfig(m.book_display_layout)
             : this.cache.meta.book_display_layout,
+          category_taxonomy: m.category_taxonomy
+            ? sanitizeCategoryTaxonomy(m.category_taxonomy)
+            : this.cache.meta.category_taxonomy,
           updated_at: remoteMetaUpdated,
         };
       }
@@ -909,6 +913,9 @@ export class MobileOtzarClient {
           book_display_layout: m.book_display_layout
             ? sanitizeBookDisplayLayoutConfig(m.book_display_layout)
             : this.cache.meta.book_display_layout,
+          category_taxonomy: m.category_taxonomy
+            ? sanitizeCategoryTaxonomy(m.category_taxonomy)
+            : this.cache.meta.category_taxonomy,
           updated_at: String(m.updated_at || ""),
         };
         saveMobileCache(this.cache);

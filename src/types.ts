@@ -1,3 +1,5 @@
+import type { CategoryTaxonomyConfig } from "../shared/torah/categoryTaxonomy.ts";
+
 export type TabKey = "search" | "circulation" | "relay" | "settings";
 
 export interface MapEntrance {
@@ -118,6 +120,7 @@ export interface LibraryMetaDoc {
   default_cabinet_height_cm?: number | null;
   volume_notation_rules?: VolumeNotationRule[];
   book_display_layout?: BookDisplayLayoutConfig;
+  category_taxonomy?: CategoryTaxonomyConfig;
   updated_at?: string;
 }
 

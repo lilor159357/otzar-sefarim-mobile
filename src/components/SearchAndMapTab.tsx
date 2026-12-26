@@ -258,7 +258,8 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
     if (nextState.category !== categoryFilter) setCategoryFilter(nextState.category);
     const nextCabId = nextState.cabinet === "all" ? null : nextState.cabinet;
     if (nextCabId !== selectedCabinetId) setSelectedCabinetId(nextCabId);
-    if (nextState.shelf !== shelfFilter) setShelfFilter(nextState.shelf);
+    const nextShelf = !nextCabId || nextCabId === "unassigned" ? "all" : nextState.shelf;
+    if (nextShelf !== shelfFilter) setShelfFilter(nextShelf);
     if (nextState.setType !== setTypeFilter) setSetTypeFilter(nextState.setType as "all" | "set_only" | "single_only");
     if (nextState.specificSet !== specificSetFilter) setSpecificSetFilter(nextState.specificSet);
     if (nextState.author !== authorFilter) setAuthorFilter(nextState.author);
@@ -496,21 +497,22 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
         <select
           id="mobile-filter-shelf"
           aria-label={t("search.filterShelfLabel")}
-          value={shelfFilter}
-          disabled={facets.shelfOptions.length === 0}
+          value={selectedCabinet ? shelfFilter : "all"}
+          disabled={!selectedCabinet || facets.shelfOptions.length === 0}
           onChange={(e) => applyCascadingFilterChange("shelf", e.target.value)}
-          className="min-h-[44px] w-full rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] px-2.5 text-xs font-semibold text-[var(--otzar-text)] outline-none tabular-nums disabled:opacity-50"
+          className="min-h-[44px] w-full rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] px-2.5 text-xs font-semibold text-[var(--otzar-text)] outline-none tabular-nums disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <option value="all">
             {selectedCabinet
               ? t("search.filterAllShelves", { code: selectedCabinet.code })
-              : t("mobile.filterAllShelves")}
+              : "בחר ארון קודם"}
           </option>
-          {facets.shelfOptions.map((sh) => (
-            <option key={sh.value} value={sh.value}>
-              {t("mobile.filterShelfPrefix", { shelf: sh.value })} ({sh.count})
-            </option>
-          ))}
+          {selectedCabinet &&
+            facets.shelfOptions.map((sh) => (
+              <option key={sh.value} value={sh.value}>
+                {t("mobile.filterShelfPrefix", { shelf: sh.value })} ({sh.count})
+              </option>
+            ))}
         </select>
 
         <select

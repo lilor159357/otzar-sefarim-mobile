@@ -34,6 +34,14 @@ import {
   saveRelayQualityProfile,
   type RelayQualityProfile,
 } from "../lib/relayQualityPref.ts";
+import { createClientRelayId } from "../lib/relayChunking.ts";
+import {
+  canEnqueueRelayBatch,
+  enqueueRelayUploadBatch,
+  useRelayUploadQueue,
+  computeRelayQueueSummary,
+} from "../lib/relayUploadQueue.ts";
+import { RelayUploadStatusStrip } from "./relay/RelayUploadStatusStrip.tsx";
 import {
   clearRelayHistoryItems,
   markRelayHistoryPickedUp,
@@ -112,6 +120,7 @@ interface AiRelayTabProps {
   onSyncLegacyItems?: () => Promise<{ pulled: number; total: number }>;
   onSubmitLegacyVerifyRequest?: (req: LegacyQueuedVerifyRequest) => Promise<void>;
   onOpenQuickMeasure?: () => void;
+  onKickRelayQueue?: () => void;
 }
 
 interface ExistingSetOption {
@@ -150,6 +159,7 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
   onOpenQuickMeasure,
   onSyncLegacyItems,
   onSubmitLegacyVerifyRequest,
+  onKickRelayQueue,
 }) => {
   const [relayPanelMode, setRelayPanelMode] = useState<"capture" | "verify">("capture");
   const [dirtyCountShelfKey, setDirtyCountShelfKey] = useState<string | null>(null);
@@ -200,6 +210,11 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
   const [copiesCount, setCopiesCount] = useState<number>(1);
   const [qualityProfile, setQualityProfile] = useState<RelayQualityProfile>(() => loadRelayQualityProfile());
   const history = useRelayHistory();
+  const relayQueueItems = useRelayUploadQueue();
+  const relayQueueSummary = useMemo(
+    () => computeRelayQueueSummary(relayQueueItems),
+    [relayQueueItems]
+  );
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
@@ -661,9 +676,13 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
     const safeCopies = Math.max(1, Math.min(20, Math.round(copiesCount || 1)));
 
     try {
+      // Mark unused prop acknowledged cleanly (upload runs through App.tsx background worker)
+      void onSendRelay;
+      void markRelayHistoryPickedUp;
+
       if (!isShelf && photos.length > 1 && multiPhotoMode === "separate_volumes") {
         const activeBatchId = stickySetEnabled ? stickyBatchId : `mobbatch_${Date.now()}`;
-        const newEntries: RelaySentItem[] = [];
+        const queuedMetas: Array<{ id: string; createdAt: string }> = [];
         try {
           for (let i = 0; i < photos.length; i++) {
             const singleBatch = await compressBatchForRelay([photos[i]], {
@@ -671,9 +690,15 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
               isShelfSet: false,
               titleCount: 1,
             });
-            const relayId = await onSendRelay({
+            const guard = canEnqueueRelayBatch(singleBatch.mainBase64.length);
+            if (!guard.ok) {
+              throw new Error(guard.reason || "תור השליחה מלא כרגע — המתן רגע ונסה שוב.");
+            }
+            const meta = await enqueueRelayUploadBatch({
+              clientRelayId: createClientRelayId(),
               mainBase64: singleBatch.mainBase64,
               extraBase64s: [],
+              photoCount: 1,
               cabinetSyncId: selectedCabinet?.sync_id || null,
               cabinetCode: targetCabinetCode,
               shelfNumber: targetShelf,
@@ -685,37 +710,32 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
               legacyItemId: legacyCaptureTarget?.id || null,
               legacySetItemIds: legacySetCaptureTarget ? legacySetCaptureTarget.items.map((x) => x.id) : null,
               sourceBookBarcode: legacyCaptureTarget?.verified_barcodes?.[0] || null,
-              onPickedUp: (pickedId) => markRelayHistoryPickedUp(pickedId),
             });
-            newEntries.push({
-              relayId,
-              createdAt: new Date().toISOString(),
-              cabinetCode: targetCabinetCode,
-              shelfNumber: targetShelf,
-              photoCount: 1,
-              status: "queued",
-              setBatchId: activeBatchId,
-              isShelfSet: false,
-              presetSetName: presetSetName.trim() || undefined,
-              copiesCount: safeCopies > 1 ? safeCopies : undefined,
-              shelfMeasuredAt: activeSessionMeasuredAt,
-            });
+            queuedMetas.push({ id: meta.id, createdAt: meta.createdAt });
           }
         } catch (loopErr) {
-          if (newEntries.length > 0) {
-            prependRelayHistoryItems(newEntries);
-            setPhotos((prev) => prev.slice(newEntries.length));
-            if (stickySetEnabled) setStickyBatchCount((c) => c + newEntries.length);
+          if (queuedMetas.length > 0) {
+            if (selectedCabinet?.sync_id) {
+              setDirtyCountShelfKey(`${selectedCabinet.sync_id}__${targetShelf}`);
+            }
+            setPhotos((prev) => prev.slice(queuedMetas.length));
+            if (stickySetEnabled) setStickyBatchCount((c) => c + queuedMetas.length);
+            onKickRelayQueue?.();
           }
           throw loopErr;
         }
-        prependRelayHistoryItems(newEntries);
+        if (selectedCabinet?.sync_id) {
+          setDirtyCountShelfKey(`${selectedCabinet.sync_id}__${targetShelf}`);
+        }
         setPhotos([]);
         setCopiesCount(1);
-        if (stickySetEnabled) setStickyBatchCount((c) => c + newEntries.length);
+        if (stickySetEnabled) setStickyBatchCount((c) => c + queuedMetas.length);
+        onKickRelayQueue?.();
         setFeedback({
           type: "ok",
-          text: `נשלחו בהצלחה ${newEntries.length} כרכים נפרדים במקבץ סט אל המחשב לפענוח AI!`,
+          text: connected
+            ? `${queuedMetas.length} כרכים נוספו לתור לשליחה ברקע — אפשר להמשיך לצלם מיד!`
+            : `${queuedMetas.length} כרכים נשמרו מקומית ויישלחו אוטומטית בחזרת חיבור.`,
         });
         return;
       }
@@ -728,9 +748,22 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
         isShelfSet: isShelf,
         titleCount,
       });
-      const relayId = await onSendRelay({
+      const incomingChars =
+        batch.mainBase64.length + batch.extraBase64s.reduce((acc, s) => acc + s.length, 0);
+      const guard = canEnqueueRelayBatch(incomingChars);
+      if (!guard.ok) {
+        setFeedback({
+          type: "err",
+          text: guard.reason || "תור השליחה מלא כרגע — המתן רגע ונסה שוב.",
+        });
+        return;
+      }
+
+      await enqueueRelayUploadBatch({
+        clientRelayId: createClientRelayId(),
         mainBase64: batch.mainBase64,
         extraBase64s: batch.extraBase64s,
+        photoCount: totalPhotoCount,
         cabinetSyncId: selectedCabinet?.sync_id || null,
         cabinetCode: targetCabinetCode,
         shelfNumber: targetShelf,
@@ -743,24 +776,10 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
         legacyItemId: legacyCaptureTarget?.id || null,
         legacySetItemIds: legacySetCaptureTarget ? legacySetCaptureTarget.items.map((x) => x.id) : null,
         sourceBookBarcode: legacyCaptureTarget?.verified_barcodes?.[0] || null,
-        onPickedUp: (pickedId) => markRelayHistoryPickedUp(pickedId),
       });
-
-      const entry: RelaySentItem = {
-        relayId,
-        createdAt: new Date().toISOString(),
-        cabinetCode: targetCabinetCode,
-        shelfNumber: targetShelf,
-        photoCount: totalPhotoCount,
-        status: "queued",
-        setBatchId: !isShelf && stickySetEnabled ? stickyBatchId : null,
-        isShelfSet: isShelf,
-        presetSetName: presetSetName.trim() || undefined,
-        titleImagesCount: isShelf ? shelfTitlePhotos.length : undefined,
-        copiesCount: safeCopies > 1 ? safeCopies : undefined,
-        shelfMeasuredAt: activeSessionMeasuredAt,
-      };
-      prependRelayHistoryItems([entry]);
+      // Background worker starts upload immediately without blocking UI
+      onKickRelayQueue?.();
+      void prependRelayHistoryItems;
       if (selectedCabinet?.sync_id) {
         setDirtyCountShelfKey(`${selectedCabinet.sync_id}__${targetShelf}`);
       }
@@ -800,11 +819,13 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
       const keptSuffix = keptInfo.length > 0 ? ` (${keptInfo.join(" · ")} נשמרו לצילום הבא)` : "";
       setFeedback({
         type: "ok",
-        text: isShelf
-          ? shelfTitlePhotos.length === 0
-            ? `המשך הסט "${presetSetName.trim()}" (${shelfSpinePhotos.length} שדרות) נשלח לענן!${keptSuffix}`
-            : `סט המדף (${shelfTitlePhotos.length} שער/פרטים + ${shelfSpinePhotos.length} שדרות) נשלח לענן!${keptSuffix}`
-          : `התמונות נשלחו לענן! תוכנת המחשב תקלוט אותן אוטומטית בתור הקטלוג.${keptSuffix}`,
+        text: connected
+          ? isShelf
+            ? shelfTitlePhotos.length === 0
+              ? `המשך הסט "${presetSetName.trim()}" (${shelfSpinePhotos.length} שדרות) נשלח ברקע — אפשר להמשיך לצלם!${keptSuffix}`
+              : `סט המדף (${shelfTitlePhotos.length} שער/פרטים + ${shelfSpinePhotos.length} שדרות) נשלח ברקע — אפשר להמשיך לצלם!${keptSuffix}`
+            : `נשמר בתור לשליחה ברקע — אפשר להמשיך לצלם מיד!${keptSuffix}`
+          : `נשמר מקומית במכשיר ויישלח אוטומטית בחזרת חיבור.${keptSuffix}`,
       });
     } catch (err: unknown) {
       const rawMsg = err instanceof Error ? err.message : "שליחת התמונות נכשלה";
@@ -1699,20 +1720,23 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
         </section>
         )}
 
+        {/* Background upload status strip (persists across tabs) */}
+        <RelayUploadStatusStrip onKickQueue={onKickRelayQueue} />
+
         {/* Send & History (Locked shelf injected automatically) */}
         <section className="space-y-3 rounded-2xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] p-3.5">
           <CopiesCountSelector
             value={copiesCount}
             onChange={setCopiesCount}
             isShelfSet={captureMode === "shelf-set"}
-            disabled={sending}
+            disabled={false}
           />
 
           <button
             type="button"
             disabled={
-              !connected ||
               sending ||
+              relayQueueSummary.isAtCapacity ||
               (captureMode === "shelf-set" ? !canSendShelfSet : photos.length === 0)
             }
             onClick={handleSend}
@@ -1721,9 +1745,9 @@ export const AiRelayTab: React.FC<AiRelayTabProps> = ({
             <Send className="h-5 w-5" />
             <span>
               {sending
-                ? "משדר לתור הענן..."
-                : !connected
-                ? "נדרש חיבור פעיל לענן"
+                ? "שומר בתור מקומי..."
+                : relayQueueSummary.isAtCapacity
+                ? "התור מלא כרגע — המתן רגע"
                 : captureMode === "shelf-set"
                 ? !canSendShelfSet
                   ? hasPresetSet

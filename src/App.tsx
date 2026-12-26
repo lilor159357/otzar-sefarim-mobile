@@ -51,6 +51,13 @@ import { setBugContextTab } from "./lib/bugReportContext.ts";
 import { flushMobileBugOutbox } from "./lib/mobileBugReportQueue.ts";
 import { flushLegacyVerifyQueue } from "./lib/legacyVerifyStore.ts";
 import {
+  computeRelayQueueSummary,
+  flushRelayUploadQueue,
+  hydrateRelayUploadQueue,
+  useRelayUploadQueue,
+} from "./lib/relayUploadQueue.ts";
+import { markRelayHistoryPickedUp, prependRelayHistoryItems } from "./lib/relayHistoryStore.ts";
+import {
   BACK_PRIORITY,
   useAndroidBackLayer,
   useAndroidHardwareBackHost,
@@ -84,6 +91,11 @@ export function App() {
 
   const [connConfig, setConnConfig] = useState<MobileConnectionConfig | null>(initialConn);
   const [activeTab, setActiveTab] = useState<TabKey>(initialConn ? "search" : "settings");
+  const relayQueueItems = useRelayUploadQueue();
+  const relayQueueSummary = useMemo(
+    () => computeRelayQueueSummary(relayQueueItems),
+    [relayQueueItems]
+  );
   const [themePreset, setThemePreset] = useState<"default" | "classic-blue" | "forest-green">(initialTheme.preset);
   const [themeMode, setThemeMode] = useState<"light" | "dark">(initialTheme.mode);
   const [preselectedCirc, setPreselectedCirc] = useState<{
@@ -355,19 +367,57 @@ export function App() {
     setBugContextTab(activeTab);
   }, [activeTab]);
 
+  const syncConnectedRef = useRef(sync.connected);
+  useEffect(() => {
+    syncConnectedRef.current = sync.connected;
+  }, [sync.connected]);
+
+  const kickRelayQueue = useCallback(() => {
+    void flushRelayUploadQueue({
+      isConnected: () => syncConnectedRef.current && client.isConnected(),
+      sendRelayPhotos: (params) => client.sendRelayPhotos(params),
+      onPickedUp: (relayId) => markRelayHistoryPickedUp(relayId),
+      onItemSent: (item, sentRelayId) => {
+        prependRelayHistoryItems([
+          {
+            relayId: sentRelayId,
+            createdAt: item.createdAt,
+            cabinetCode: item.cabinetCode,
+            shelfNumber: item.shelfNumber,
+            photoCount: item.photoCount,
+            status: "queued",
+            setBatchId: item.setBatchId,
+            isShelfSet: item.isShelfSet,
+            presetSetName: item.presetSetName || undefined,
+            titleImagesCount: item.titleImagesCount,
+            copiesCount: item.copiesCount > 1 ? item.copiesCount : undefined,
+            shelfMeasuredAt: item.shelfMeasuredAt,
+          },
+        ]);
+      },
+    }).catch(() => {});
+  }, [client]);
+
+  useEffect(() => {
+    void hydrateRelayUploadQueue().then(() => {
+      kickRelayQueue();
+    });
+  }, [kickRelayQueue]);
+
   useEffect(() => {
     const kick = () => {
       void flushMobileBugOutbox(client).catch(() => {});
       void flushLegacyVerifyQueue(client).catch(() => {});
+      kickRelayQueue();
     };
     kick();
-    const timer = window.setInterval(kick, 60_000);
+    const timer = window.setInterval(kick, 35_000);
     window.addEventListener("online", kick);
     return () => {
       window.clearInterval(timer);
       window.removeEventListener("online", kick);
     };
-  }, [client, sync.connected]);
+  }, [client, sync.connected, kickRelayQueue]);
 
   const handleSyncNow = async () => {
     if (!connConfig) return;
@@ -512,6 +562,7 @@ export function App() {
               meta={data.meta}
               connected={sync.connected}
               onSendRelay={(params) => client.sendRelayPhotos(params)}
+              onKickRelayQueue={kickRelayQueue}
               onMarkShelfFull={(params) => client.markCabinetShelfFull(params)}
               onSaveShelf={(params) => client.saveCabinetShelfMeasure(params)}
               onSaveExpectedCount={(params) => client.saveCabinetShelfExpectedCount(params)}
@@ -639,6 +690,8 @@ export function App() {
         onSelect={setActiveTab}
         overdueCount={overdueCount}
         hasConfig={connConfig !== null}
+        relayQueueCount={relayQueueSummary.activeCount}
+        relayQueueHasFailed={relayQueueSummary.failedCount > 0}
       />
     </div>
   );

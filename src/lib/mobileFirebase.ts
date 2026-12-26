@@ -978,6 +978,7 @@ export class MobileOtzarClient {
   }
 
   public async sendRelayPhotos(params: {
+    clientRelayId?: string | null;
     mainBase64: string;
     extraBase64s: string[];
     cabinetSyncId: string | null;
@@ -1000,6 +1001,7 @@ export class MobileOtzarClient {
     return sendRelayPhotosWithReliability({
       fsClient: this.firestore,
       deviceId: this.deviceId,
+      clientRelayId: params.clientRelayId,
       mainBase64: params.mainBase64,
       extraBase64s: params.extraBase64s,
       cabinetSyncId: params.cabinetSyncId,

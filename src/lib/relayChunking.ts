@@ -44,6 +44,20 @@ export type RelaySendPlan =
       docs: ByteChunkedRelayDocSpec[];
     };
 
+export function sanitizeClientRelayId(raw?: string | null): string | null {
+  if (typeof raw !== "string") return null;
+  const cleaned = raw.trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+export function createClientRelayId(
+  nowMs = Date.now(),
+  randSuffix = Math.random().toString(36).slice(2, 7)
+): string {
+  const safeRand = String(randSuffix || "x").replace(/[^a-zA-Z0-9]/g, "") || "x";
+  return `mob-${nowMs}-${safeRand}`;
+}
+
 export function splitBase64IntoChunks(base64: string, chunkSizeChars = BYTE_CHUNK_SIZE_CHARS): string[] {
   const clean = String(base64 || "").trim();
   if (!clean) return [];
@@ -59,25 +73,27 @@ export function splitBase64IntoChunks(base64: string, chunkSizeChars = BYTE_CHUN
 export function buildRelaySendPlan(
   rawImages: string[],
   nowMs = Date.now(),
-  randSuffix = Math.random().toString(36).slice(2, 7)
+  randSuffix = Math.random().toString(36).slice(2, 7),
+  clientRelayId?: string | null
 ): RelaySendPlan {
   const allImages = rawImages.map((s) => String(s || "").trim()).filter(Boolean);
   if (allImages.length === 0) {
     throw new Error("אין תמונות תקינות לשליחה.");
   }
 
+  const stableId = sanitizeClientRelayId(clientRelayId);
   const totalChars = allImages.reduce((acc, s) => acc + s.length, 0);
   if (totalChars <= SINGLE_DOC_TOTAL_LIMIT_CHARS && allImages.length <= 4) {
     return {
       mode: "single_doc",
-      relayId: `mob-${nowMs}-${randSuffix}`,
+      relayId: stableId || `mob-${nowMs}-${randSuffix}`,
       mainBase64: allImages[0],
       extraBase64s: allImages.slice(1, 5),
     };
   }
 
   if (allImages.every((img) => img.length <= SINGLE_IMAGE_WHOLE_DOC_LIMIT_CHARS)) {
-    const groupId = `mobgrp-${nowMs}-${randSuffix}`;
+    const groupId = stableId ? `${stableId}-grp` : `mobgrp-${nowMs}-${randSuffix}`;
     const totalParts = allImages.length;
     return {
       mode: "legacy_multi_part",
@@ -95,7 +111,7 @@ export function buildRelaySendPlan(
     };
   }
 
-  const groupId = `mobbyte-${nowMs}-${randSuffix}`;
+  const groupId = stableId ? `${stableId}-byte` : `mobbyte-${nowMs}-${randSuffix}`;
   const perImageChunks = allImages.map((img) => splitBase64IntoChunks(img, BYTE_CHUNK_SIZE_CHARS));
   const totalChunkDocs = perImageChunks.reduce((acc, arr) => acc + arr.length, 0);
   const docs: ByteChunkedRelayDocSpec[] = [];

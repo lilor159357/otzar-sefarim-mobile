@@ -8,6 +8,8 @@ interface BottomNavProps {
   onSelect: (tab: TabKey) => void;
   overdueCount: number;
   hasConfig: boolean;
+  relayQueueCount?: number;
+  relayQueueHasFailed?: boolean;
 }
 
 export const BottomNav: React.FC<BottomNavProps> = ({
@@ -15,9 +17,11 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   onSelect,
   overdueCount,
   hasConfig,
+  relayQueueCount = 0,
+  relayQueueHasFailed = false,
 }) => {
   const { t } = useStrings();
-  const items: Array<{ key: TabKey; label: string; icon: React.ReactNode; badge?: number }> = [
+  const items: Array<{ key: TabKey; label: string; icon: React.ReactNode; badge?: number; badgeColor?: string }> = [
     { key: "search", label: t("nav.mobileSearchTab"), icon: <Search className="h-5 w-5" /> },
     {
       key: "circulation",
@@ -25,7 +29,13 @@ export const BottomNav: React.FC<BottomNavProps> = ({
       icon: <ArrowLeftRight className="h-5 w-5" />,
       badge: overdueCount > 0 ? overdueCount : undefined,
     },
-    { key: "relay", label: t("mobile.navAiCameraShort"), icon: <Camera className="h-5 w-5" /> },
+    {
+      key: "relay",
+      label: t("mobile.navAiCameraShort"),
+      icon: <Camera className="h-5 w-5" />,
+      badge: relayQueueCount > 0 ? relayQueueCount : undefined,
+      badgeColor: relayQueueHasFailed ? "bg-rose-600" : "bg-amber-600",
+    },
     {
       key: "settings",
       label: t("mobile.navConnectionShort"),
@@ -59,7 +69,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({
               <span className="relative">
                 {item.icon}
                 {item.badge != null && (
-                  <span className="absolute -left-2.5 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white tabular-nums">
+                  <span className={`absolute -left-2.5 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-bold text-white tabular-nums ${item.badgeColor || "bg-rose-600"}`}>
                     {item.badge}
                   </span>
                 )}

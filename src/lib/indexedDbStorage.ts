@@ -8,6 +8,11 @@ const DB_NAME = "otzar_sefarim_mobile_db";
 const DB_VERSION = 1;
 const STORE_NAME = "kv_store";
 
+export interface IdbStorageOptions {
+  /** Skip pinning large values (such as queued relay images) inside the in-RAM fallback map. */
+  skipMemoryFallback?: boolean;
+}
+
 const memoryFallback = new Map<string, unknown>();
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -53,7 +58,7 @@ function openDb(): Promise<IDBDatabase> {
   return promise;
 }
 
-export async function idbGet<T = unknown>(key: string): Promise<T | null> {
+export async function idbGet<T = unknown>(key: string, options?: IdbStorageOptions): Promise<T | null> {
   try {
     const db = await openDb();
     return await new Promise<T | null>((resolve, reject) => {
@@ -64,12 +69,17 @@ export async function idbGet<T = unknown>(key: string): Promise<T | null> {
       req.onerror = () => reject(req.error ?? new Error("IndexedDB get failed"));
     });
   } catch {
+    if (options?.skipMemoryFallback) return null;
     return (memoryFallback.get(key) as T) ?? null;
   }
 }
 
-export async function idbSet<T = unknown>(key: string, value: T): Promise<void> {
-  memoryFallback.set(key, value);
+export async function idbSet<T = unknown>(key: string, value: T, options?: IdbStorageOptions): Promise<void> {
+  if (options?.skipMemoryFallback) {
+    memoryFallback.delete(key);
+  } else {
+    memoryFallback.set(key, value);
+  }
   try {
     const db = await openDb();
     await new Promise<void>((resolve, reject) => {
@@ -79,12 +89,15 @@ export async function idbSet<T = unknown>(key: string, value: T): Promise<void> 
       req.onsuccess = () => resolve();
       req.onerror = () => reject(req.error ?? new Error("IndexedDB set failed"));
     });
-  } catch {
-    // Non-fatal fallback
+  } catch (err) {
+    if (options?.skipMemoryFallback) {
+      throw err instanceof Error ? err : new Error("IndexedDB write failed");
+    }
+    // Non-fatal fallback when memory fallback is allowed
   }
 }
 
-export async function idbRemove(key: string): Promise<void> {
+export async function idbRemove(key: string, _options?: IdbStorageOptions): Promise<void> {
   memoryFallback.delete(key);
   try {
     const db = await openDb();

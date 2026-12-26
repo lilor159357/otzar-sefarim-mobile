@@ -34,6 +34,7 @@ async function runWithTimeout<T>(work: Promise<T>, timeoutMs: number, label: str
 export interface SendRelayPhotosInput {
   fsClient: Firestore;
   deviceId: string;
+  clientRelayId?: string | null;
   mainBase64: string;
   extraBase64s: string[];
   cabinetSyncId: string | null;
@@ -308,7 +309,7 @@ export async function sendRelayPhotosWithReliability(input: SendRelayPhotosInput
     device_id: input.deviceId,
   };
 
-  const plan = buildRelaySendPlan(allImages);
+  const plan = buildRelaySendPlan(allImages, undefined, undefined, input.clientRelayId);
 
   if (plan.mode === "single_doc") {
     const tracker = await writeRelayDocAndTrackDeletion({

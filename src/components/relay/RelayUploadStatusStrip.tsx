@@ -1,9 +1,11 @@
-import React from "react";
+import React, { useEffect, useRef } from "react";
 import { AlertTriangle, CheckCircle2, Clock, Loader2, RotateCcw, X } from "lucide-react";
 import {
   computeRelayQueueSummary,
+  getSentAutoDismissDelayMs,
   removeRelayUploadItem,
   retryRelayUploadItem,
+  SENT_DISPLAY_TTL_MS,
   useRelayUploadQueue,
 } from "../../lib/relayUploadQueue.ts";
 
@@ -15,10 +17,64 @@ export const RelayUploadStatusStrip: React.FC<RelayUploadStatusStripProps> = ({
   onKickQueue,
 }) => {
   const items = useRelayUploadQueue();
+  const dismissTimersRef = useRef<Map<string, number>>(new Map());
+
+  useEffect(() => {
+    const timers = dismissTimersRef.current;
+    const now = Date.now();
+    const activeSentIds = new Set<string>();
+
+    for (const item of items) {
+      const delayMs = getSentAutoDismissDelayMs(item, now, SENT_DISPLAY_TTL_MS);
+      if (delayMs === null) {
+        // Never auto-dismiss pending, sending, or failed items
+        const stale = timers.get(item.id);
+        if (stale !== undefined) {
+          window.clearTimeout(stale);
+          timers.delete(item.id);
+        }
+        continue;
+      }
+      activeSentIds.add(item.id);
+      if (!timers.has(item.id)) {
+        const timerId = window.setTimeout(() => {
+          timers.delete(item.id);
+          void removeRelayUploadItem(item.id);
+        }, delayMs);
+        timers.set(item.id, timerId);
+      }
+    }
+
+    for (const [id, timerId] of timers.entries()) {
+      if (!activeSentIds.has(id)) {
+        window.clearTimeout(timerId);
+        timers.delete(id);
+      }
+    }
+  }, [items]);
+
+  // Clean up all pending auto-dismiss timers on unmount
+  useEffect(() => {
+    const timers = dismissTimersRef.current;
+    return () => {
+      for (const timerId of timers.values()) {
+        window.clearTimeout(timerId);
+      }
+      timers.clear();
+    };
+  }, []);
+
   if (items.length === 0) return null;
 
-  const summary = computeRelayQueueSummary(items);
-  const visible = [...items].reverse().slice(0, 5);
+  const now = Date.now();
+  const displayItems = items.filter((it) => {
+    const delay = getSentAutoDismissDelayMs(it, now, SENT_DISPLAY_TTL_MS);
+    return delay === null || delay > 0;
+  });
+  if (displayItems.length === 0) return null;
+
+  const summary = computeRelayQueueSummary(displayItems);
+  const visible = [...displayItems].reverse().slice(0, 5);
 
   return (
     <div
@@ -74,7 +130,6 @@ export const RelayUploadStatusStrip: React.FC<RelayUploadStatusStripProps> = ({
                   <div className="truncate text-[10px] text-rose-600">{item.lastError}</div>
                 )}
               </div>
-
               <div className="flex shrink-0 items-center gap-1.5">
                 {item.status === "pending" && (
                   <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">

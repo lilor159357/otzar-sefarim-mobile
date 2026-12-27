@@ -6,7 +6,7 @@ export const RELAY_QUEUE_INDEX_KEY = "otzar_mobile_relay_upload_index_v1";
 export const RELAY_QUEUE_PAYLOAD_PREFIX = "otzar_mobile_relay_upload_payload_v1_";
 export const MAX_QUEUED_RELAY_BATCHES = 5;
 export const MAX_QUEUED_RELAY_CHARS = 40 * 1024 * 1024; // ~40MB base64 ceiling
-const SENT_DISPLAY_TTL_MS = 3 * 60 * 1000;
+export const SENT_DISPLAY_TTL_MS = 4500;
 const MAX_SENT_VISIBLE = 5;
 
 export type RelayUploadStatus = "pending" | "sending" | "sent" | "failed";
@@ -106,6 +106,22 @@ export function computePayloadChars(payload: RelayUploadPayload): number {
   return String(payload.mainBase64 || "").length + extras.reduce((sum, s) => sum + String(s || "").length, 0);
 }
 
+/**
+ * Returns remaining ms before a `sent` item should auto-dismiss from the UI.
+ * Always returns `null` for `pending`, `sending`, and `failed` so active or failed items never auto-hide.
+ */
+export function getSentAutoDismissDelayMs(
+  item: Pick<RelayUploadQueueItemMeta, "status" | "sentAt">,
+  nowMs: number,
+  ttlMs: number = SENT_DISPLAY_TTL_MS
+): number | null {
+  if (item.status !== "sent") return null;
+  const sentTs = item.sentAt ? Date.parse(item.sentAt) : Number.NaN;
+  if (Number.isNaN(sentTs)) return Math.max(0, ttlMs);
+  const elapsed = Math.max(0, nowMs - sentTs);
+  return Math.max(0, ttlMs - elapsed);
+}
+
 export function computeRelayQueueSummary(items: RelayUploadQueueItemMeta[]): RelayQueueSummary {
   let pendingCount = 0;
   let sendingCount = 0;
@@ -179,7 +195,7 @@ export function createRelayUploadQueueManager(
       .filter((it) => it.status === "sent")
       .filter((it) => {
         const ts = it.sentAt ? Date.parse(it.sentAt) : now;
-        return Number.isNaN(ts) || now - ts <= SENT_DISPLAY_TTL_MS;
+        return Number.isNaN(ts) || now - ts < SENT_DISPLAY_TTL_MS;
       })
       .slice(-MAX_SENT_VISIBLE);
     const cleaned = [...active, ...sent];

@@ -28,7 +28,10 @@ import { setBugContextBarcode, setBugContextSearch } from "../lib/bugReportConte
 import { LibraryMap2D } from "./LibraryMap2D.tsx";
 import { OverflowShelfWallDiagram } from "./OverflowShelfWallDiagram.tsx";
 import type { UnifiedShelfDoc } from "../../shared/torah/shelfModel.ts";
-import { normalizeOverflowConfig } from "../../shared/torah/overflowShelfGeometry.ts";
+import {
+  findIncomingShelfOverlaps,
+  normalizeOverflowConfig,
+} from "../../shared/torah/overflowShelfGeometry.ts";
 import { BarcodeScannerModal } from "./BarcodeScannerModal.tsx";
 import { SearchableSelect } from "./SearchableSelect.tsx";
 import {
@@ -1089,6 +1092,16 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
                 : null;
               const ovCfg = normalizeOverflowConfig(shRow);
               const nbCab = ovCfg ? cabinets.find((c) => c.sync_id === ovCfg.overflow_cabinet_sync_id) : null;
+              const incomingForTargetShelf =
+                primaryCab && selectedBook.shelf_number != null
+                  ? findIncomingShelfOverlaps({
+                      targetCabinet: primaryCab,
+                      shelfNumber: selectedBook.shelf_number,
+                      cabinets,
+                      cabinetShelves,
+                    })
+                  : [];
+              const visibleIncomingOnly = incomingForTargetShelf.filter((inc) => inc.intrusionCm > 0);
               return (
                 <div className="mt-4 space-y-2">
                   {primaryCab && ovCfg && nbCab && selectedBook.shelf_number != null && (
@@ -1108,10 +1121,51 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
                         neighborShelvesCount={nbCab.shelves_count || 5}
                         shelfNumber={selectedBook.shelf_number}
                         overflow={ovCfg}
+                        incomingOverlaps={incomingForTargetShelf}
                         compact
                       />
                     </div>
                   )}
+                  {primaryCab && !(ovCfg && nbCab) && selectedBook.shelf_number != null && visibleIncomingOnly.length > 0 && (() => {
+                    const cabW = primaryCab.width_cm && primaryCab.width_cm > 0 ? primaryCab.width_cm : 120;
+                    const leftInc = visibleIncomingOnly.filter((inc) => inc.occupiedSideOnPrimary === "left");
+                    const rightInc = visibleIncomingOnly.filter((inc) => inc.occupiedSideOnPrimary === "right");
+                    const renderEdge = (inc: typeof visibleIncomingOnly[number]) => {
+                      const pct = Math.min(45, Math.max(8, (inc.intrusionCm / cabW) * 100));
+                      return (
+                        <div
+                          key={`m-edge-${inc.sourceCabinetSyncId}-${selectedBook.shelf_number}`}
+                          dir="rtl"
+                          style={{ width: `${pct}%` }}
+                          title={`מדף ${inc.sourceShelfNumber} מארון ${inc.sourceCabinetCode}`}
+                          className="rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-200/85 dark:bg-slate-700/70 text-slate-600 dark:text-slate-200 flex items-center justify-center px-1 text-[10px] font-medium shrink-0 overflow-hidden"
+                        >
+                          {pct >= 12 ? <span className="truncate">{inc.sourceCabinetCode}</span> : null}
+                        </div>
+                      );
+                    };
+                    return (
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--otzar-text)]">
+                          <Layers className="h-4 w-4 text-[var(--otzar-accent)]" />
+                          <span>תרשים מדף בארון {primaryCab.code}</span>
+                        </div>
+                        <div className="rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] p-2.5">
+                          <div dir="ltr" className="flex items-stretch gap-1 h-[34px]">
+                            {leftInc.map(renderEdge)}
+                            <div
+                              dir="rtl"
+                              className="flex-1 min-w-0 rounded-xl border border-[var(--otzar-accent-hover)] bg-[var(--otzar-accent)] text-white flex items-center justify-between gap-1.5 px-2.5 text-[11px] font-bold tabular-nums shadow-xs"
+                            >
+                              <span className="truncate">מדף {selectedBook.shelf_number}</span>
+                              <span className="text-[10px] font-medium opacity-95 shrink-0">כאן</span>
+                            </div>
+                            {rightInc.map(renderEdge)}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--otzar-text-muted)]">
                       <MapPin className="h-4 w-4 text-[var(--otzar-accent)]" />

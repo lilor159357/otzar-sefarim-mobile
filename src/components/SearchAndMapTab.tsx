@@ -29,7 +29,9 @@ import { LibraryMap2D } from "./LibraryMap2D.tsx";
 import { OverflowShelfWallDiagram } from "./OverflowShelfWallDiagram.tsx";
 import type { UnifiedShelfDoc } from "../../shared/torah/shelfModel.ts";
 import {
+  computeShelfIncomingCoverage,
   findIncomingShelfOverlaps,
+  resolveCompactShelfTargetLayout,
   normalizeOverflowConfig,
 } from "../../shared/torah/overflowShelfGeometry.ts";
 import { BarcodeScannerModal } from "./BarcodeScannerModal.tsx";
@@ -1128,22 +1130,58 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
                   )}
                   {primaryCab && !(ovCfg && nbCab) && selectedBook.shelf_number != null && visibleIncomingOnly.length > 0 && (() => {
                     const cabW = primaryCab.width_cm && primaryCab.width_cm > 0 ? primaryCab.width_cm : 120;
-                    const leftInc = visibleIncomingOnly.filter((inc) => inc.occupiedSideOnPrimary === "left");
-                    const rightInc = visibleIncomingOnly.filter((inc) => inc.occupiedSideOnPrimary === "right");
-                    const renderEdge = (inc: typeof visibleIncomingOnly[number]) => {
-                      const pct = Math.min(45, Math.max(8, (inc.intrusionCm / cabW) * 100));
+                    const coverage = computeShelfIncomingCoverage(cabW, visibleIncomingOnly);
+                    const renderSeg = (
+                      seg: typeof coverage.segments[number],
+                      style: React.CSSProperties,
+                      useFlex = false
+                    ) => {
+                      const pct = seg.rect.widthPct;
                       return (
                         <div
-                          key={`m-edge-${inc.sourceCabinetSyncId}-${selectedBook.shelf_number}`}
+                          key={`m-edge-${seg.incoming.sourceCabinetSyncId}-${selectedBook.shelf_number}`}
                           dir="rtl"
-                          style={{ width: `${pct}%` }}
-                          title={`מדף ${inc.sourceShelfNumber} מארון ${inc.sourceCabinetCode}`}
-                          className="rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-200/85 dark:bg-slate-700/70 text-slate-600 dark:text-slate-200 flex items-center justify-center px-1 text-[10px] font-medium shrink-0 overflow-hidden"
+                          style={style}
+                          title={`מדף ${seg.incoming.sourceShelfNumber} מארון ${seg.incoming.sourceCabinetCode}`}
+                          className={useFlex ? "min-w-0 h-full" : "absolute inset-y-0 px-[1px]"}
                         >
-                          {pct >= 12 ? <span className="truncate">{inc.sourceCabinetCode}</span> : null}
+                          <div className="h-full w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-200/85 dark:bg-slate-700/70 text-slate-600 dark:text-slate-200 flex items-center justify-center px-1 text-[10px] font-medium overflow-hidden">
+                            {pct >= 28 ? (
+                              <span className="whitespace-nowrap truncate">ארון {seg.incoming.sourceCabinetCode}</span>
+                            ) : pct >= 11 ? (
+                              <span className="whitespace-nowrap">{seg.incoming.sourceCabinetCode}</span>
+                            ) : null}
+                          </div>
                         </div>
                       );
                     };
+                    const freeGap = coverage.freeGapRect ?? { leftPct: 0, widthPct: 100 };
+                    const targetLayout = resolveCompactShelfTargetLayout(freeGap.widthPct, true);
+                    const isStacked = !coverage.isFullyCovered && targetLayout.mode !== "inline";
+                    const useFlexFallback = !coverage.isFullyCovered && freeGap.widthPct < 28;
+                    const targetBox = (
+                      <div
+                        dir="rtl"
+                        className={`h-full w-full rounded-xl border border-[var(--otzar-accent-hover)] bg-[var(--otzar-accent)] text-white font-bold tabular-nums shadow-xs ${
+                          isStacked
+                            ? "flex flex-col items-center justify-center leading-tight px-1.5 py-0.5"
+                            : "flex items-center justify-between gap-1.5 px-2.5"
+                        }`}
+                      >
+                        <span className="shrink-0 whitespace-nowrap text-[11px]">
+                          מדף {selectedBook.shelf_number}
+                        </span>
+                        <span
+                          className={`whitespace-nowrap font-medium opacity-95 ${
+                            isStacked ? "text-[9px]" : "text-[10px]"
+                          }`}
+                        >
+                          {coverage.isFullyCovered ? "הספר כאן" : targetLayout.targetLabel}
+                        </span>
+                      </div>
+                    );
+                    const leftSegs = coverage.segments.filter((s) => s.rect.leftPct < freeGap.leftPct);
+                    const rightSegs = coverage.segments.filter((s) => s.rect.leftPct >= freeGap.leftPct);
                     return (
                       <div className="space-y-2">
                         <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--otzar-text)]">
@@ -1151,17 +1189,37 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
                           <span>תרשים מדף בארון {primaryCab.code}</span>
                         </div>
                         <div className="rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] p-2.5">
-                          <div dir="ltr" className="flex items-stretch gap-1 h-[34px]">
-                            {leftInc.map(renderEdge)}
-                            <div
-                              dir="rtl"
-                              className="flex-1 min-w-0 rounded-xl border border-[var(--otzar-accent-hover)] bg-[var(--otzar-accent)] text-white flex items-center justify-between gap-1.5 px-2.5 text-[11px] font-bold tabular-nums shadow-xs"
-                            >
-                              <span className="truncate">מדף {selectedBook.shelf_number}</span>
-                              <span className="text-[10px] font-medium opacity-95 shrink-0">כאן</span>
+                          {coverage.isFullyCovered ? (
+                            <div className="h-[40px]">{targetBox}</div>
+                          ) : useFlexFallback ? (
+                            <div dir="ltr" className="flex items-stretch gap-1 h-[40px]">
+                              {leftSegs.map((seg) =>
+                                renderSeg(seg, { flexGrow: seg.rect.widthPct, flexBasis: 0 }, true)
+                              )}
+                              <div className="shrink-0 min-w-[54px] h-full">{targetBox}</div>
+                              {rightSegs.map((seg) =>
+                                renderSeg(seg, { flexGrow: seg.rect.widthPct, flexBasis: 0 }, true)
+                              )}
                             </div>
-                            {rightInc.map(renderEdge)}
-                          </div>
+                          ) : (
+                            <div dir="ltr" className="relative h-[40px] w-full">
+                              {coverage.segments.map((seg) =>
+                                renderSeg(seg, {
+                                  left: `${seg.rect.leftPct}%`,
+                                  width: `${seg.rect.widthPct}%`,
+                                })
+                              )}
+                              <div
+                                className="absolute inset-y-0 px-[1px] z-[5]"
+                                style={{
+                                  left: `${freeGap.leftPct}%`,
+                                  width: `${freeGap.widthPct}%`,
+                                }}
+                              >
+                                {targetBox}
+                              </div>
+                            </div>
+                          )}
                         </div>
                       </div>
                     );

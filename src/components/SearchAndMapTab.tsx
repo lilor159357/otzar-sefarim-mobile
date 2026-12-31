@@ -29,7 +29,9 @@ import { LibraryMap2D } from "./LibraryMap2D.tsx";
 import { OverflowShelfWallDiagram } from "./OverflowShelfWallDiagram.tsx";
 import type { UnifiedShelfDoc } from "../../shared/torah/shelfModel.ts";
 import {
+  buildShiftedShelfVisualRows,
   computeShelfIncomingCoverage,
+  detectTopRowNeighborOnlyShift,
   findIncomingShelfOverlaps,
   resolveCompactShelfTargetLayout,
   normalizeOverflowConfig,
@@ -1104,6 +1106,30 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
                     })
                   : [];
               const visibleIncomingOnly = incomingForTargetShelf.filter((inc) => inc.intrusionCm > 0);
+              const primaryTopShift =
+                primaryCab && !(ovCfg && nbCab)
+                  ? detectTopRowNeighborOnlyShift({
+                      targetCabinet: primaryCab,
+                      cabinets,
+                      cabinetShelves,
+                      shelvesCountOverride: primaryCab.shelves_count || 5,
+                    })
+                  : null;
+              const neighborTopShift =
+                primaryCab && ovCfg && nbCab
+                  ? detectTopRowNeighborOnlyShift({
+                      targetCabinet: nbCab,
+                      cabinets,
+                      cabinetShelves,
+                      shelvesCountOverride: nbCab.shelves_count || 5,
+                    })
+                  : null;
+              const neighborTopRowIncomingExclPrimary =
+                neighborTopShift?.shouldShiftDown && primaryCab
+                  ? neighborTopShift.topRowIncoming.filter(
+                      (inc) => inc.sourceCabinetSyncId !== primaryCab.sync_id
+                    )
+                  : [];
               return (
                 <div className="mt-4 space-y-2">
                   {primaryCab && ovCfg && nbCab && selectedBook.shelf_number != null && (
@@ -1124,11 +1150,73 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
                         shelfNumber={selectedBook.shelf_number}
                         overflow={ovCfg}
                         incomingOverlaps={incomingForTargetShelf}
+                        neighborShiftDown={Boolean(neighborTopShift?.shouldShiftDown)}
+                        neighborTopRowIncoming={neighborTopRowIncomingExclPrimary}
                         compact
                       />
                     </div>
                   )}
-                  {primaryCab && !(ovCfg && nbCab) && selectedBook.shelf_number != null && visibleIncomingOnly.length > 0 && (() => {
+                  {primaryCab && !(ovCfg && nbCab) && selectedBook.shelf_number != null && primaryTopShift?.shouldShiftDown && (() => {
+                    const visualRows = buildShiftedShelfVisualRows({
+                      targetCabinet: primaryCab,
+                      cabinets,
+                      cabinetShelves,
+                      shelvesCountOverride: primaryCab.shelves_count || 5,
+                    });
+                    return (
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--otzar-text)]">
+                          <Layers className="h-4 w-4 text-[var(--otzar-accent)]" />
+                          <span>תרשים מדפים בארון {primaryCab.code}</span>
+                        </div>
+                        <div className="rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] p-2.5 flex flex-col gap-1.5">
+                          {visualRows.map((vRow) => {
+                            if (vRow.isNeighborOnlyTopRow || vRow.shelfNumber == null) {
+                              return (
+                                <div key={`m-vr-${vRow.visualRow}`} dir="ltr" className="relative h-[36px] w-full">
+                                  {vRow.coverage.segments.map((seg) => {
+                                    const pct = seg.rect.widthPct;
+                                    return (
+                                      <div
+                                        key={`m-top-${seg.incoming.sourceCabinetSyncId}`}
+                                        dir="rtl"
+                                        style={{ left: `${seg.rect.leftPct}%`, width: `${pct}%` }}
+                                        title={`מדף ${seg.incoming.sourceShelfNumber} מארון ${seg.incoming.sourceCabinetCode}`}
+                                        className="absolute inset-y-0 px-[1px]"
+                                      >
+                                        <div className="h-full w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-200/85 dark:bg-slate-700/70 text-slate-600 dark:text-slate-200 flex items-center justify-center px-1 text-[10px] font-medium overflow-hidden">
+                                          {pct >= 28 ? (
+                                            <span className="whitespace-nowrap truncate">ארון {seg.incoming.sourceCabinetCode}</span>
+                                          ) : pct >= 11 ? (
+                                            <span className="whitespace-nowrap">{seg.incoming.sourceCabinetCode}</span>
+                                          ) : null}
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              );
+                            }
+                            const isTarget = selectedBook.shelf_number === vRow.shelfNumber;
+                            return (
+                              <div
+                                key={`m-vr-${vRow.visualRow}`}
+                                className={`h-[36px] px-3 rounded-xl border flex items-center justify-between gap-1.5 text-[11px] tabular-nums ${
+                                  isTarget
+                                    ? "border-[var(--otzar-accent-hover)] bg-[var(--otzar-accent)] text-white font-bold shadow-xs"
+                                    : "border-[var(--otzar-border-muted)] bg-[var(--otzar-bg)] text-[var(--otzar-text-muted)]"
+                                }`}
+                              >
+                                <span className="shrink-0 whitespace-nowrap">מדף {vRow.shelfNumber}</span>
+                                {isTarget && <span className="text-[10px] font-medium opacity-95 whitespace-nowrap">כאן</span>}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
+                  {primaryCab && !(ovCfg && nbCab) && selectedBook.shelf_number != null && !primaryTopShift?.shouldShiftDown && visibleIncomingOnly.length > 0 && (() => {
                     const cabW = primaryCab.width_cm && primaryCab.width_cm > 0 ? primaryCab.width_cm : 120;
                     const coverage = computeShelfIncomingCoverage(cabW, visibleIncomingOnly);
                     const renderSeg = (

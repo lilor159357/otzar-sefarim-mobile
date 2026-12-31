@@ -30,6 +30,7 @@ import { OverflowShelfWallDiagram } from "./OverflowShelfWallDiagram.tsx";
 import type { UnifiedShelfDoc } from "../../shared/torah/shelfModel.ts";
 import {
   buildShiftedShelfVisualRows,
+  computeProportionalNeighborRowSegments,
   computeShelfIncomingCoverage,
   detectTopRowNeighborOnlyShift,
   findIncomingShelfOverlaps,
@@ -1172,17 +1173,18 @@ export const SearchAndMapTab: React.FC<SearchAndMapTabProps> = ({
                         <div className="rounded-xl border border-[var(--otzar-border-muted)] bg-[var(--otzar-surface-alt)] p-2.5 flex flex-col gap-1.5">
                           {visualRows.map((vRow) => {
                             if (vRow.isNeighborOnlyTopRow || vRow.shelfNumber == null) {
+                              const propSegs = computeProportionalNeighborRowSegments(vRow.incomingOverlaps);
                               return (
-                                <div key={`m-vr-${vRow.visualRow}`} dir="ltr" className="relative h-[36px] w-full">
-                                  {vRow.coverage.segments.map((seg) => {
+                                <div key={`m-vr-${vRow.visualRow}`} dir="ltr" className="flex items-stretch gap-2 h-[36px] w-full">
+                                  {propSegs.map((seg) => {
                                     const pct = seg.rect.widthPct;
                                     return (
                                       <div
                                         key={`m-top-${seg.incoming.sourceCabinetSyncId}`}
                                         dir="rtl"
-                                        style={{ left: `${seg.rect.leftPct}%`, width: `${pct}%` }}
+                                        style={{ flexGrow: seg.incoming.intrusionCm, flexBasis: 0 }}
                                         title={`מדף ${seg.incoming.sourceShelfNumber} מארון ${seg.incoming.sourceCabinetCode}`}
-                                        className="absolute inset-y-0 px-[1px]"
+                                        className="min-w-0 h-full"
                                       >
                                         <div className="h-full w-full rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-200/85 dark:bg-slate-700/70 text-slate-600 dark:text-slate-200 flex items-center justify-center px-1 text-[10px] font-medium overflow-hidden">
                                           {pct >= 28 ? (
